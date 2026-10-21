@@ -51,6 +51,7 @@ export function QtyButton({
   radius = 9,
   disabled,
   style,
+  hitSlop = 6,
   onPressIn,
   onPressOut,
   ...rest
@@ -97,7 +98,7 @@ export function QtyButton({
         style,
         animStyle,
       ]}
-      hitSlop={6}
+      hitSlop={hitSlop}
     >
       <Ionicons
         name={iconName ?? (variant === 'add' ? 'add' : 'remove')}

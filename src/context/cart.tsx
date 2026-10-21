@@ -33,6 +33,7 @@ export interface AddItemArgs {
   price?: number;
   vendor_name?: string | null;
   name?: string;
+  image_url?: string | null;
 }
 
 interface CartContextValue {
@@ -56,7 +57,9 @@ interface CartContextValue {
   /** Clear the entire cart with optimistic UI update */
   clearCart: () => Promise<CartRead>;
   /** Convenience: how many of a given product_id are in the cart */
-  getQty: (productId: number) => number;
+  getQty: (productId: number, isMarketplace?: boolean) => number;
+  /** Convenience: how many of a given marketplace_product_id are in the cart */
+  getMarketplaceQty: (marketplaceProductId: number) => number;
 }
 
 // ─── Context ──────────────────────────────────────────────────────────────────
@@ -71,12 +74,19 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = useState<CartRead | null>(null);
   const [cartLoading, setCartLoading] = useState(true);
   const fetchingRef = useRef(false);
+  const genRef = useRef(0);
+  const pendingClearRef = useRef(false);
+  const cartRef = useRef<CartRead | null>(null);
+  cartRef.current = cart;
 
   const refreshCart = useCallback(async () => {
+    if (pendingClearRef.current) return;
+    const gen = genRef.current;
     if (fetchingRef.current) return;
     fetchingRef.current = true;
     try {
       const data = await cartApi.getCart();
+      if (pendingClearRef.current || genRef.current !== gen) return;
       setCart(data);
     } catch {
       // Keep last known state on transient network blips
@@ -129,7 +139,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             price: unitPrice,
             quantity: qtyToAdd,
             subtotal: unitPrice ? Number((unitPrice * qtyToAdd).toFixed(2)) : 0,
-            image_url: null,
+            image_url: args.image_url ?? null,
           });
         }
 
@@ -353,30 +363,84 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   );
 
   const clearCart = useCallback(async () => {
-    // Cancel any pending debounced timers
+    const snapshot = cartRef.current;
+    const empty: CartRead = { ...EMPTY_CART, user_id: snapshot?.user_id ?? 0 };
+
+    pendingClearRef.current = true;
+    genRef.current += 1;
+
     itemQueuesRef.current.forEach((entry) => {
       if (entry.timer) clearTimeout(entry.timer);
     });
     itemQueuesRef.current.clear();
 
-    // Optimistic update
-    setCart((prev) => ({ ...EMPTY_CART, user_id: prev?.user_id ?? 0 }));
+    setCart(empty);
+
+    const applyEmpty = (next?: CartRead | null) => {
+      genRef.current += 1;
+      const resolved = next && Array.isArray(next.items) ? next : empty;
+      const cleared: CartRead = {
+        user_id: resolved.user_id ?? empty.user_id,
+        items: resolved.items ?? [],
+        total: resolved.total ?? 0,
+        item_count: resolved.item_count ?? 0,
+      };
+      setCart(cleared);
+      return cleared;
+    };
+
     try {
-      await cartApi.clearCart();
-      const empty: CartRead = { ...EMPTY_CART, user_id: 0 };
-      setCart((prev) => ({ ...empty, user_id: prev?.user_id ?? 0 }));
-      return empty;
+      try {
+        const updated = await cartApi.clearCart();
+        return applyEmpty(updated);
+      } catch {
+        try {
+          await cartApi.clearCartLegacy();
+          return applyEmpty(empty);
+        } catch {
+          const items = snapshot?.items ?? [];
+          for (const item of items) {
+            try {
+              if (item.marketplace_product_id != null) {
+                await cartApi.removeMarketplaceItem(item.marketplace_product_id);
+              } else if (item.product_id != null) {
+                await cartApi.removeItem(item.product_id);
+              }
+            } catch {
+              // Keep going so one failed line cannot block the rest.
+            }
+          }
+          return applyEmpty(empty);
+        }
+      }
     } catch (err) {
+      pendingClearRef.current = false;
       await refreshCart();
       throw err;
+    } finally {
+      pendingClearRef.current = false;
     }
   }, [refreshCart]);
 
   const getQty = useCallback(
-    (productId: number): number => {
+    (productId: number, isMarketplace = false): number => {
       if (!cart?.items) return 0;
       return cart.items
-        .filter((i) => i.product_id === productId)
+        .filter((i) =>
+          isMarketplace
+            ? i.marketplace_product_id === productId
+            : i.product_id === productId
+        )
+        .reduce((sum, i) => sum + i.quantity, 0);
+    },
+    [cart]
+  );
+
+  const getMarketplaceQty = useCallback(
+    (marketplaceProductId: number): number => {
+      if (!cart?.items) return 0;
+      return cart.items
+        .filter((i) => i.marketplace_product_id === marketplaceProductId)
         .reduce((sum, i) => sum + i.quantity, 0);
     },
     [cart]
@@ -394,6 +458,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         removeItem,
         clearCart,
         getQty,
+        getMarketplaceQty,
       }}
     >
       {children}

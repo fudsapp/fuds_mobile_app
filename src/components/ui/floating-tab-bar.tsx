@@ -3,15 +3,14 @@
  *
  * Indicator positioning strategy
  * ───────────────────────────────
- * Each tab button reports its actual layout via `onLayout`.  The indicator
- * target is computed from those measurements:
- *
+ * Horizontal: each tab button reports its layout via `onLayout`.
  *   indicatorLeft = tab.x + tab.width / 2 − ORB_W / 2
+ * Both the flex children and the absolute indicator share the pill's
+ * coordinate origin, so no extra offset correction is needed.
  *
- * This avoids every source of coordinate-system mismatch (pill padding,
- * border-width, justifyContent, flex sizing) because both the flex children
- * and absolute-positioned indicator share the same parent coordinate origin
- * in React Native's layout engine.  No hardcoded pixel nudges required.
+ * Vertical: the orb is pinned to ICON_SLOT_TOP — the same inset used as
+ * paddingTop on each tab item — so it sits behind the icon only.  The
+ * label lives below that slot and is never covered by the highlighter.
  */
 
 import type { ComponentProps } from 'react';
@@ -49,8 +48,10 @@ export function floatingTabClearance(insetBottom: number): number {
 const SPRING = { damping: 22, stiffness: 340, mass: 0.8 } as const;
 
 // ─── Orb dimensions ──────────────────────────────────────────────────────────
+// Kept to the icon slot so the highlighter never overlaps tab labels.
 const ORB_W = 44;
-const ORB_H = 40;
+const ORB_H = 36;
+const ICON_SLOT_TOP = 7;
 
 export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const { colors, scheme } = useFudsTheme();
@@ -115,12 +116,11 @@ export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarP
         <View pointerEvents="none" style={styles.bottomShade} />
         <View pointerEvents="none" style={styles.innerRim} />
 
-        {/* ── Sliding active indicator ──────────────────────────────────── */}
+        {/* ── Sliding active indicator (icon slot only — labels sit below) */}
         <Animated.View
           pointerEvents="none"
           style={[styles.indicator, indicatorStyle]}
         >
-          {/* Orb is flex-centered within the full-height indicator lane */}
           <View style={styles.indicatorOrb}>
             <View style={styles.indicatorGloss} />
             <View style={styles.indicatorRing} />
@@ -208,7 +208,7 @@ const styles = StyleSheet.create({
   // ── Pill container ────────────────────────────────────────────────────────
   pill: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'stretch',
     justifyContent: 'space-between',
     width: '100%',
     maxWidth: 440,
@@ -275,14 +275,14 @@ const styles = StyleSheet.create({
   },
 
   // ── Sliding indicator ─────────────────────────────────────────────────────
-  // Fills the full pill height so flexbox can center the orb vertically.
+  // Sized to the icon slot and pinned to ICON_SLOT_TOP so it never covers labels.
   // Horizontal position is driven entirely by translateX from measured tab layouts.
   indicator: {
     position: 'absolute',
-    top: 0,
-    bottom: 0,
+    top: ICON_SLOT_TOP,
     left: 0,
     width: ORB_W,
+    height: ORB_H,
     zIndex: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -320,8 +320,9 @@ const styles = StyleSheet.create({
   item: {
     flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
+    justifyContent: 'flex-start',
+    paddingTop: ICON_SLOT_TOP,
+    gap: 3,
     zIndex: 2,
   },
   iconWrap: {
@@ -332,6 +333,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 10,
+    lineHeight: 13,
     fontWeight: '700',
     letterSpacing: 0.2,
   },

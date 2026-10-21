@@ -1,6 +1,8 @@
 import { Redirect, Stack } from 'expo-router';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { StyleSheet } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AppBootSkeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/context/auth';
 import { CartProvider } from '@/context/cart';
 import { useFudsTheme } from '@/context/theme';
@@ -11,9 +13,9 @@ export default function AppLayout() {
 
   if (isLoading) {
     return (
-      <View style={[styles.loader, { backgroundColor: colors.background }]}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
+      <SafeAreaView style={[styles.loader, { backgroundColor: colors.background }]} edges={['top']}>
+        <AppBootSkeleton />
+      </SafeAreaView>
     );
   }
 
@@ -50,7 +52,5 @@ export default function AppLayout() {
 const styles = StyleSheet.create({
   loader: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

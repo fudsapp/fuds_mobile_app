@@ -5,7 +5,6 @@
 import { router } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -17,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from "expo-router/react-navigation";
 
+import { Skeleton } from '@/components/ui/skeleton';
 import { FudsRadius, FudsShadow, Spacing } from '@/constants/theme';
 import { useFudsTheme } from '@/context/theme';
 import { paymentsApi, type PaymentRead } from '@/lib/api';
@@ -103,7 +103,12 @@ export default function PaymentSettingsScreen() {
         <Text style={styles.sectionLabel}>RECENT PAYMENT ATTEMPTS</Text>
         <View style={styles.card}>
           {loading ? (
-            <ActivityIndicator color={colors.primary} style={{ margin: Spacing.four }} />
+            <View style={{ padding: Spacing.three, gap: 14 }}>
+              <Skeleton height={14} width="70%" />
+              <Skeleton height={12} width="50%" />
+              <Skeleton height={14} width="65%" />
+              <Skeleton height={12} width="40%" />
+            </View>
           ) : payments.length === 0 ? (
             <Text style={styles.empty}>
               No payments yet. After checkout, card or bank transfer attempts show here.

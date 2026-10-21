@@ -39,7 +39,7 @@ export const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
     bg: '#FFE8EA',
   },
   packages: {
-    icon: 'bicycle',
+    icon: 'basket',
     tint: '#457B9D',
     bg: '#E8F1F8',
   },

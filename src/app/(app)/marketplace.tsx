@@ -21,16 +21,21 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { router } from 'expo-router';
+import { useFocusEffect } from 'expo-router/react-navigation';
+
 import { FudsButton } from '@/components/ui/fuds-button';
+import { QtyButton } from '@/components/ui/qty-button';
+import { ProductGridSkeleton, ProductRowListSkeleton } from '@/components/ui/skeleton';
 import { FudsColors, FudsImages, FudsShadow, Spacing } from '@/constants/theme';
+import { useCart } from '@/context/cart';
 import {
-  cartApi,
   marketplaceApi,
+  type CartItemRead,
   type GroceryAisleRead,
   type GrocerySubscriptionRead,
   type MarketplaceProduct,
 } from '@/lib/api';
-import { router } from 'expo-router';
 import { safeGoBack } from '@/lib/navigation';
 
 type IonName = ComponentProps<typeof Ionicons>['name'];
@@ -61,12 +66,14 @@ function naira(amount: number): string {
 
 export default function MarketplaceScreen() {
   const insets = useSafeAreaInsets();
+  const { cart, refreshCart, addItem: ctxAddItem, updateItem: ctxUpdateItem, getMarketplaceQty } = useCart();
   const [aisles, setAisles] = useState<GroceryAisleRead[]>([]);
   const [selectedAisle, setSelectedAisle] = useState<string>(ALL_AISLE);
   const [products, setProducts] = useState<MarketplaceProduct[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [cartBusy, setCartBusy] = useState<Record<number, boolean>>({});
   const [catOpen, setCatOpen] = useState(false);
   const [picked, setPicked] = useState<MarketplaceProduct | null>(null);
   const [qty, setQty] = useState(1);
@@ -82,6 +89,9 @@ export default function MarketplaceScreen() {
   const [subscriptionFrequency, setSubscriptionFrequency] = useState<'weekly' | 'bi-weekly' | 'monthly'>('weekly');
   const [subscription, setSubscription] = useState<GrocerySubscriptionRead | null>(null);
 
+  const lastQtyPressRef = useRef<number>(0);
+  const pendingQtyRef = useRef<Record<number, number>>({});
+
   const heroIndex = useRef(0);
   const lineIndex = useRef(0);
   const imageOpacity = useRef(new Animated.Value(1)).current;
@@ -93,6 +103,24 @@ export default function MarketplaceScreen() {
   const listSheetY = useRef(new Animated.Value(300)).current;
   const [heroImage, setHeroImage] = useState(HERO_IMAGES[0]);
   const [heroLine, setHeroLine] = useState(HERO_LINES[0]);
+
+  // Sync pendingQtyRef whenever authoritative shared cart updates
+  useEffect(() => {
+    if (!cart?.items) return;
+    const nextMap: Record<number, number> = {};
+    for (const item of cart.items) {
+      if (item.marketplace_product_id != null) {
+        nextMap[item.marketplace_product_id] = item.quantity;
+      }
+    }
+    pendingQtyRef.current = nextMap;
+  }, [cart]);
+
+  useFocusEffect(
+    useCallback(() => {
+      refreshCart();
+    }, [refreshCart])
+  );
 
   useEffect(() => {
     if (!picked) return;
@@ -257,20 +285,126 @@ export default function MarketplaceScreen() {
     setShoppingListOpen(true);
   };
 
+  const closePickedModal = useCallback(() => {
+    Animated.parallel([
+      Animated.timing(modalBackdropOpacity, {
+        toValue: 0,
+        duration: 180,
+        useNativeDriver: true,
+      }),
+      Animated.timing(modalSheetY, {
+        toValue: 80,
+        duration: 200,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      setPicked(null);
+    });
+  }, [modalBackdropOpacity, modalSheetY]);
+
   const openQty = (product: MarketplaceProduct) => {
     setPicked(product);
-    setQty(1);
+    const inCartQty = getMarketplaceQty(product.id);
+    setQty(inCartQty > 0 ? inCartQty : 1);
   };
 
-  const addToCart = async () => {
+  const handleCardPress = (product: MarketplaceProduct) => {
+    // Prevent card click from opening popup if a quantity button was just pressed
+    if (Date.now() - lastQtyPressRef.current < 450) {
+      return;
+    }
+    openQty(product);
+  };
+
+  const handleAddMarketplaceItem = async (product: MarketplaceProduct) => {
+    lastQtyPressRef.current = Date.now();
+    const currentQty = pendingQtyRef.current[product.id] ?? getMarketplaceQty(product.id);
+    const nextQty = currentQty + 1;
+    pendingQtyRef.current[product.id] = nextQty;
+
+    setCartBusy((b) => ({ ...b, [product.id]: true }));
+    setError(null);
+    try {
+      const cartItem = cart?.items?.find((i) => i.marketplace_product_id === product.id);
+      if (cartItem || currentQty > 0) {
+        const itemToUpdate = cartItem ?? ({
+          marketplace_product_id: product.id,
+          product_id: null,
+          vendor_id: null,
+          name: product.name,
+          price: Number(product.price),
+          quantity: currentQty,
+          subtotal: Number(product.price) * currentQty,
+          image_url: product.image_url ?? null,
+        } as CartItemRead);
+        await ctxUpdateItem(itemToUpdate, nextQty);
+      } else {
+        await ctxAddItem({
+          marketplace_product_id: product.id,
+          quantity: 1,
+          price: Number(product.price),
+          vendor_name: 'Marketplace',
+          name: product.name,
+          image_url: product.image_url ?? null,
+        });
+      }
+    } catch (err) {
+      delete pendingQtyRef.current[product.id];
+      setError(err instanceof Error ? err.message : 'Could not add item');
+    } finally {
+      setCartBusy((b) => ({ ...b, [product.id]: false }));
+    }
+  };
+
+  const handleRemoveMarketplaceItem = async (product: MarketplaceProduct) => {
+    lastQtyPressRef.current = Date.now();
+    const currentQty = pendingQtyRef.current[product.id] ?? getMarketplaceQty(product.id);
+    if (currentQty <= 0) return;
+    const nextQty = Math.max(0, currentQty - 1);
+    pendingQtyRef.current[product.id] = nextQty;
+
+    setCartBusy((b) => ({ ...b, [product.id]: true }));
+    setError(null);
+    try {
+      const cartItem = cart?.items?.find((i) => i.marketplace_product_id === product.id);
+      const itemToUpdate = cartItem ?? ({
+        marketplace_product_id: product.id,
+        product_id: null,
+        vendor_id: null,
+        name: product.name,
+        price: Number(product.price),
+        quantity: currentQty,
+        subtotal: Number(product.price) * currentQty,
+        image_url: product.image_url ?? null,
+      } as CartItemRead);
+      await ctxUpdateItem(itemToUpdate, nextQty);
+    } catch (err) {
+      delete pendingQtyRef.current[product.id];
+      setError(err instanceof Error ? err.message : 'Could not update cart');
+    } finally {
+      setCartBusy((b) => ({ ...b, [product.id]: false }));
+    }
+  };
+
+  const addToCartFromModal = async () => {
     if (!picked) return;
     setAdding(true);
     try {
-      await cartApi.addItem({
-        marketplace_product_id: picked.id,
-        quantity: qty,
-      });
-      setPicked(null);
+      const cartItem = cart?.items?.find((i) => i.marketplace_product_id === picked.id);
+      if (cartItem) {
+        await ctxUpdateItem(cartItem, qty);
+      } else {
+        await ctxAddItem({
+          marketplace_product_id: picked.id,
+          quantity: qty,
+          price: Number(picked.price),
+          vendor_name: 'Marketplace',
+          name: picked.name,
+          image_url: picked.image_url ?? null,
+        });
+      }
+      closePickedModal();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not add to cart');
     } finally {
@@ -447,9 +581,7 @@ export default function MarketplaceScreen() {
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
       {loading ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={FudsColors.primary} size="large" />
-        </View>
+        <ProductGridSkeleton count={9} />
       ) : (
         <FlatList
           data={products}
@@ -465,24 +597,82 @@ export default function MarketplaceScreen() {
               <Text style={styles.emptyText}>Try another aisle.</Text>
             </View>
           }
-          renderItem={({ item }) => (
-            <TouchableOpacity style={styles.productCard} activeOpacity={0.88} onPress={() => openQty(item)}>
-              <Image
-                source={{ uri: item.image_url || FudsImages.groceries }}
-                style={styles.productImage}
-              />
-              <Text style={styles.productName} numberOfLines={2}>
-                {item.name}
-              </Text>
-              <Text style={styles.productPrice}>{naira(Number(item.price))}</Text>
-            </TouchableOpacity>
-          )}
+          renderItem={({ item }) => {
+            const currentQty = getMarketplaceQty(item.id);
+            const busy = cartBusy[item.id] ?? false;
+
+            return (
+              <TouchableOpacity
+                style={styles.productCard}
+                activeOpacity={0.88}
+                onPress={() => handleCardPress(item)}
+              >
+                <View style={styles.productImageShell}>
+                  <Image
+                    source={{ uri: item.image_url || FudsImages.groceries }}
+                    style={styles.productImage}
+                  />
+                  {currentQty > 0 ? (
+                    <View style={styles.qtyControls}>
+                      <QtyButton
+                        variant="remove"
+                        size={26}
+                        radius={8}
+                        iconSize={14}
+                        hitSlop={8}
+                        onPress={(e) => {
+                          e?.stopPropagation?.();
+                          handleRemoveMarketplaceItem(item);
+                        }}
+                        disabled={busy}
+                      />
+                      <Text style={styles.qtyText}>{currentQty}</Text>
+                      <QtyButton
+                        variant="add"
+                        size={26}
+                        radius={8}
+                        iconSize={14}
+                        hitSlop={8}
+                        onPress={(e) => {
+                          e?.stopPropagation?.();
+                          handleAddMarketplaceItem(item);
+                        }}
+                        disabled={busy}
+                      />
+                    </View>
+                  ) : (
+                    <QtyButton
+                      variant="add"
+                      size={28}
+                      radius={10}
+                      backgroundColor={FudsColors.primary}
+                      tintColor="#fff"
+                      iconSize={16}
+                      hitSlop={8}
+                      style={styles.addFab}
+                      onPress={(e) => {
+                        e?.stopPropagation?.();
+                        handleAddMarketplaceItem(item);
+                      }}
+                      disabled={busy}
+                    />
+                  )}
+                </View>
+                <Text style={styles.productName} numberOfLines={2}>
+                  {item.name}
+                </Text>
+                <Text style={styles.productPrice}>{naira(Number(item.price))}</Text>
+              </TouchableOpacity>
+            );
+          }}
         />
       )}
 
-      <Modal visible={!!picked} transparent animationType="none" onRequestClose={() => setPicked(null)}>
-        <View style={styles.modalScrim}>
-          <Animated.View style={[styles.modalBackdrop, { opacity: modalBackdropOpacity }]} />
+      <Modal visible={!!picked} transparent animationType="none" onRequestClose={closePickedModal}>
+        <View style={styles.modalScrim} pointerEvents="box-none">
+          <Animated.View style={[styles.modalBackdrop, { opacity: modalBackdropOpacity }]} pointerEvents="box-none">
+            <Pressable style={StyleSheet.absoluteFill} onPress={closePickedModal} />
+          </Animated.View>
           <Animated.View
             style={[
               styles.qtySheet,
@@ -491,9 +681,17 @@ export default function MarketplaceScreen() {
                 transform: [{ translateY: modalSheetY }],
               },
             ]}
+            onStartShouldSetResponder={() => true}
           >
-            <Text style={styles.sheetTitle}>How many?</Text>
-            <Text style={styles.qtyName}>{picked?.name}</Text>
+            <View style={styles.sheetHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sheetTitle}>How many?</Text>
+                <Text style={styles.qtyName}>{picked?.name}</Text>
+              </View>
+              <TouchableOpacity style={styles.closeButton} onPress={closePickedModal}>
+                <Ionicons name="close" size={20} color={FudsColors.foreground} />
+              </TouchableOpacity>
+            </View>
             <Text style={styles.qtyPrice}>{picked ? naira(Number(picked.price) * qty) : ''}</Text>
             <View style={styles.qtyRow}>
               <TouchableOpacity
@@ -507,8 +705,12 @@ export default function MarketplaceScreen() {
                 <Ionicons name="add" size={18} color={FudsColors.foreground} />
               </TouchableOpacity>
             </View>
-            <FudsButton label={adding ? 'Adding…' : 'Add to cart'} loading={adding} onPress={addToCart} />
-            <TouchableOpacity onPress={() => setPicked(null)} style={styles.qtyCancel}>
+            <FudsButton
+              label={adding ? 'Updating…' : (picked && getMarketplaceQty(picked.id) > 0 ? 'Update cart' : 'Add to cart')}
+              loading={adding}
+              onPress={addToCartFromModal}
+            />
+            <TouchableOpacity onPress={closePickedModal} style={styles.qtyCancel}>
               <Text style={styles.qtyCancelText}>Cancel</Text>
             </TouchableOpacity>
           </Animated.View>
@@ -571,7 +773,7 @@ export default function MarketplaceScreen() {
             </View>
             {shoppingListError ? <Text style={styles.errorText}>{shoppingListError}</Text> : null}
             {essentialsLoading ? (
-              <View style={styles.listLoading}><ActivityIndicator color={FudsColors.primary} /></View>
+              <ProductRowListSkeleton count={5} />
             ) : (
               <FlatList
                 data={essentials}
@@ -785,7 +987,39 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     paddingBottom: 8,
   },
-  productImage: { width: '100%', height: 72, backgroundColor: FudsColors.muted },
+  productImageShell: {
+    position: 'relative',
+    width: '100%',
+    height: 78,
+    backgroundColor: FudsColors.muted,
+  },
+  productImage: { width: '100%', height: '100%' },
+  addFab: {
+    position: 'absolute',
+    bottom: 5,
+    right: 5,
+    ...FudsShadow.sm,
+  },
+  qtyControls: {
+    position: 'absolute',
+    bottom: 5,
+    right: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: FudsColors.primary,
+    borderRadius: 12,
+    paddingHorizontal: 4,
+    paddingVertical: 3,
+    gap: 3,
+    ...FudsShadow.sm,
+  },
+  qtyText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '900',
+    minWidth: 16,
+    textAlign: 'center',
+  },
   productName: {
     marginTop: 6,
     marginHorizontal: 6,
@@ -819,6 +1053,12 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     padding: 18,
     paddingBottom: 28,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: 6,
   },
   listSheet: { maxHeight: '82%', backgroundColor: FudsColors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16 },
   listHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },

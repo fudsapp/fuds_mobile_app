@@ -42,6 +42,7 @@ import {
   type GrocerySubscriptionRead,
   type MarketplaceProduct,
 } from '@/lib/api';
+import { ProductGridSkeleton } from '@/components/ui/skeleton';
 import { safeGoBack } from '@/lib/navigation';
 
 type IonName = ComponentProps<typeof Ionicons>['name'];
@@ -155,40 +156,6 @@ function SummaryDrawer({
             </View>
           ))}
 
-          {/* Frequency & schedule options */}
-          <View style={styles.frequencyBox}>
-            <View style={styles.frequencyHeaderRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Ionicons name="calendar-outline" size={13} color={FudsColors.secondary} />
-                <Text style={styles.frequencyTitle}>Frequency</Text>
-              </View>
-              <View style={styles.frequencyBadge}>
-                <Text style={styles.frequencyBadgeText}>Unpaid Ongoing</Text>
-              </View>
-            </View>
-            <View style={styles.frequencyTabs}>
-              {(['weekly', 'bi-weekly', 'monthly'] as const).map((f) => {
-                const active = frequency === f;
-                const label = f === 'bi-weekly' ? 'Bi-Weekly' : f[0].toUpperCase() + f.slice(1);
-                return (
-                  <TouchableOpacity
-                    key={f}
-                    style={[styles.freqTab, active && styles.freqTabActive]}
-                    onPress={() => onChangeFrequency(f)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.freqTabText, active && styles.freqTabTextActive]}>
-                      {label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-            <Text style={styles.frequencyNote}>
-              Saved as an ongoing order for you to review and pay when ready. No automatic charges.
-            </Text>
-          </View>
-
           {existing && (
             <TouchableOpacity
               style={styles.deleteListBtn}
@@ -196,7 +163,7 @@ function SummaryDrawer({
               activeOpacity={0.8}
             >
               <Ionicons name="trash-outline" size={14} color="#F87171" />
-              <Text style={styles.deleteListBtnText}>Delete Market List</Text>
+              <Text style={styles.deleteListBtnText}>Delete Maket List</Text>
             </TouchableOpacity>
           )}
         </ScrollView>
@@ -232,6 +199,39 @@ function SummaryDrawer({
 
       {error ? <Text style={styles.summaryError}>{error}</Text> : null}
 
+      <View style={styles.frequencyBox}>
+        <View style={styles.frequencyHeaderRow}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name="calendar-outline" size={13} color={FudsColors.secondary} />
+            <Text style={styles.frequencyTitle}>Frequency</Text>
+          </View>
+          <View style={styles.frequencyBadge}>
+            <Text style={styles.frequencyBadgeText}>Unpaid Ongoing</Text>
+          </View>
+        </View>
+        <View style={styles.frequencyTabs}>
+          {(['weekly', 'bi-weekly', 'monthly'] as const).map((f) => {
+            const active = frequency === f;
+            const label = f === 'bi-weekly' ? 'Bi-Weekly' : f[0].toUpperCase() + f.slice(1);
+            return (
+              <TouchableOpacity
+                key={f}
+                style={[styles.freqTab, active && styles.freqTabActive]}
+                onPress={() => onChangeFrequency(f)}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.freqTabText, active && styles.freqTabTextActive]}>
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <Text style={styles.frequencyNote}>
+          Saved as an ongoing order for you to review and pay when ready. No automatic charges.
+        </Text>
+      </View>
+
       <TouchableOpacity
         style={[styles.ctaBtn, saving && styles.ctaBtnDisabled]}
         onPress={onSave}
@@ -242,7 +242,7 @@ function SummaryDrawer({
           <ActivityIndicator color="#fff" size="small" />
         ) : (
           <Text style={styles.ctaBtnText}>
-            {existing ? 'Save Market List' : 'Save Market List'}
+            {existing ? 'Save Maket List' : 'Save Maket List'}
           </Text>
         )}
       </TouchableOpacity>
@@ -517,9 +517,9 @@ export default function MarketListScreen() {
           <Ionicons name="arrow-back" size={18} color={FudsColors.foreground} />
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Create Market List</Text>
+          <Text style={styles.headerTitle}>Create Maket List</Text>
           <Text style={styles.headerSub}>
-            Build your list from products across the marketplace.
+            Build your list from products across the maketplace.
           </Text>
         </View>
         {listItems.length > 0 && (
@@ -606,10 +606,7 @@ export default function MarketListScreen() {
 
       {/* Product grid */}
       {loading ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={FudsColors.primary} size="large" />
-          <Text style={styles.loadingText}>Loading products…</Text>
-        </View>
+        <ProductGridSkeleton count={9} />
       ) : error ? (
         <View style={styles.centered}>
           <Ionicons name="warning-outline" size={32} color={FudsColors.destructive} />
@@ -633,7 +630,7 @@ export default function MarketListScreen() {
           columnWrapperStyle={styles.columnWrap}
           contentContainerStyle={[
             styles.grid,
-            { paddingBottom: listItems.length > 0 ? 200 : BottomTabInset },
+            { paddingBottom: listItems.length > 0 ? 340 : BottomTabInset },
           ]}
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => (
@@ -901,8 +898,8 @@ const styles = StyleSheet.create({
   ctaBtnText: { fontSize: 15, fontWeight: '900', color: '#fff', letterSpacing: 0.2 },
 
   frequencyBox: {
-    marginTop: 12,
-    marginBottom: 8,
+    marginTop: 2,
+    marginBottom: 10,
     padding: 12,
     backgroundColor: 'rgba(255,255,255,0.06)',
     borderRadius: FudsRadius.md,

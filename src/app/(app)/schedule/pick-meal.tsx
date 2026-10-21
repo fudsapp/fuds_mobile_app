@@ -11,7 +11,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   Image,
   StyleSheet,
@@ -34,8 +33,10 @@ import {
   getMealWindow,
   type MealType,
 } from '@/constants/schedule';
+import { ProductRowListSkeleton } from '@/components/ui/skeleton';
 import { FudsColors, FudsImages, FudsRadius, FudsShadow, Spacing } from '@/constants/theme';
 import { browseApi, scheduleApi, type ProductWithVendor } from '@/lib/api';
+import { scheduleEvents } from '@/lib/schedule-events';
 import { safeGoBack } from '@/lib/navigation';
 
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner'];
@@ -175,6 +176,8 @@ export default function PickMealScreen() {
               mealIdRef.current[product.id] = created.id;
             }
           }
+          // Actively notify the cart / orders screen that a meal was selected/changed
+          scheduleEvents.emitChange();
         } catch (err) {
           setError(err instanceof Error ? err.message : 'Could not save meal selection');
           // Revert optimistic update on error
@@ -279,9 +282,7 @@ export default function PickMealScreen() {
 
       {/* List */}
       {loading ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={FudsColors.primary} />
-        </View>
+        <ProductRowListSkeleton count={6} />
       ) : (
         <FlatList
           data={products}

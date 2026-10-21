@@ -2,30 +2,36 @@
  * Orders tab — Cart (vendor-grouped checkout) + Ongoing orders + Order History.
  */
 
+import { floatingTabClearance } from '@/components/ui/floating-tab-bar';
 import {
-  BottomTabInset,
   FudsColors,
+  FudsImages,
   FudsRadius,
   FudsShadow,
   Spacing,
 } from '@/constants/theme';
+import { formatSlotLabel, getMealWindow, type MealType } from '@/constants/schedule';
 import { useCart } from '@/context/cart';
 import { QtyButton } from '@/components/ui/qty-button';
+import { CartCardSkeleton, OrdersScreenSkeleton } from '@/components/ui/skeleton';
 import {
   browseApi,
   marketplaceApi,
   ordersApi,
+  scheduleApi,
   type CartItemRead,
   type GrocerySubscriptionRead,
   type OrderRead,
+  type ScheduledMealRead,
+  type ScheduleWeekRead,
 } from '@/lib/api';
+import { scheduleEvents } from '@/lib/schedule-events';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useFocusEffect } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Image,
   StyleSheet,
@@ -95,6 +101,13 @@ export function groupCartByVendor(
   return Array.from(map.values());
 }
 
+export function isSchedule111Order(order: OrderRead): boolean {
+  if (order.order_type === 'schedule') return true;
+  return Boolean(
+    order.items?.some((item) => item.delivery_date != null || item.meal_type != null)
+  );
+}
+
 export function isOngoingOrder(order: OrderRead): boolean {
   const st = (order.status ?? '').toLowerCase().trim().replace(/[\s-]+/g, '_');
   const paySt = (order.payment_status ?? '').toLowerCase().trim();
@@ -104,17 +117,36 @@ export function isOngoingOrder(order: OrderRead): boolean {
     return false;
   }
 
-  // If payment failed or was cancelled, and order isn't active, it belongs to history
+  // If payment failed or was cancelled, it belongs to history
   if (paySt === 'cancelled' || paySt === 'canceled' || paySt === 'failed') {
     return false;
   }
 
-  // Otherwise, it is an active/ongoing order
+  // CRITICAL: Unpaid orders MUST NEVER appear in Ongoing!
+  // Ongoing orders are strictly active, paid orders currently being prepared or delivered.
+  // Unpaid 111 orders belong in the Cart segment ("111 cart"), not Ongoing.
+  if (paySt !== 'paid') {
+    return false;
+  }
+
   return true;
 }
 
 export function isHistoryOrder(order: OrderRead): boolean {
-  return !isOngoingOrder(order);
+  const st = (order.status ?? '').toLowerCase().trim().replace(/[\s-]+/g, '_');
+  const paySt = (order.payment_status ?? '').toLowerCase().trim();
+
+  // Explicit terminal status belongs to history
+  if (TERMINAL_ORDER_STATUSES.has(st)) {
+    return true;
+  }
+
+  // Cancelled or failed payment belongs to history
+  if (paySt === 'cancelled' || paySt === 'canceled' || paySt === 'failed') {
+    return true;
+  }
+
+  return false;
 }
 
 function statusColor(status: string): { bg: string; text: string } {
@@ -209,6 +241,7 @@ function OrderCard({
     (order.items &&
       order.items.length > 0 &&
       order.items.some((i) => i.marketplace_product_id != null));
+  const isSchedule = isSchedule111Order(order);
   const freq = marketListSubscription?.frequency;
   const deliveryDateFormatted = formatDeliveryDate(order.delivery_time);
 
@@ -218,7 +251,7 @@ function OrderCard({
         style={[
           styles.orderCardAccent,
           isCancelled ? { backgroundColor: FudsColors.destructive } : null,
-          isMarketList ? { backgroundColor: FudsColors.primary } : null,
+          isMarketList || isSchedule ? { backgroundColor: FudsColors.primary } : null,
         ]}
       />
       <View style={styles.orderTop}>
@@ -227,11 +260,18 @@ function OrderCard({
             {isMarketList && (
               <Ionicons name="basket" size={15} color={FudsColors.primary} />
             )}
+            {isSchedule && (
+              <Ionicons name="calendar" size={15} color={FudsColors.primary} />
+            )}
             <Text style={styles.orderId} numberOfLines={1}>
               {isMarketList
                 ? isPaid
                   ? `Paid Market Delivery #${order.id}`
                   : `Next Market Delivery #${order.id}`
+                : isSchedule
+                ? isPaid
+                  ? `Paid 111 Meal Plan #${order.id}`
+                  : `111 Meal Plan #${order.id}`
                 : `Order #${order.id}`}
             </Text>
           </View>
@@ -255,6 +295,13 @@ function OrderCard({
             <View style={[styles.orderFreqBadge, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
               <Text style={[styles.orderFreqBadgeText, { color: '#065F46' }]}>
                 Paid Delivery
+              </Text>
+            </View>
+          )}
+          {isSchedule && (
+            <View style={[styles.orderFreqBadge, isPaid ? { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' } : null]}>
+              <Text style={[styles.orderFreqBadgeText, isPaid ? { color: '#065F46' } : null]}>
+                111 Plan
               </Text>
             </View>
           )}
@@ -314,6 +361,274 @@ function OrderCard({
           </TouchableOpacity>
         </View>
       )}
+    </View>
+  );
+}
+
+function formatDeliverySlot(dateStr?: string | null, slotStr?: string | null): string | null {
+  if (!dateStr && !slotStr) return null;
+  let datePart = '';
+  if (dateStr) {
+    try {
+      const d = new Date(dateStr + (dateStr.includes('T') ? '' : 'T00:00:00'));
+      if (!isNaN(d.getTime())) {
+        datePart = d.toLocaleDateString('en-US', {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+        });
+      }
+    } catch {
+      datePart = dateStr;
+    }
+  }
+  const timePart = slotStr ? formatSlotLabel(slotStr) : '';
+  if (datePart && timePart) return `${datePart} · ${timePart}`;
+  return datePart || timePart;
+}
+
+interface Normalized111Item {
+  id: string | number;
+  product_name: string;
+  vendor_name: string;
+  price: number;
+  quantity: number;
+  subtotal: number;
+  meal_type: string;
+  delivery_date?: string | null;
+  slot_time?: string | null;
+  image_url?: string | null;
+}
+
+function Schedule111CartCard({
+  order,
+  scheduledMeals,
+  onPay,
+  onEdit,
+  onClear,
+  isCheckingOut = false,
+  isClearing = false,
+}: {
+  order?: OrderRead | null;
+  scheduledMeals?: ScheduledMealRead[] | null;
+  onPay: () => void;
+  onEdit: () => void;
+  onClear?: () => void;
+  isCheckingOut?: boolean;
+  isClearing?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  const items: Normalized111Item[] = useMemo(() => {
+    if (scheduledMeals?.length) {
+      return scheduledMeals.map((m) => ({
+        id: m.id,
+        product_name: m.product_name || 'Meal',
+        vendor_name: m.vendor_name || 'Vendor',
+        price: Number(m.product_price ?? 0),
+        quantity: m.quantity,
+        subtotal: Number(m.subtotal ?? (m.product_price ?? 0) * m.quantity),
+        meal_type: String(m.meal_type || 'lunch'),
+        delivery_date: m.delivery_date,
+        slot_time: m.slot_time,
+        image_url: m.product_image_url,
+      }));
+    }
+    if (order?.items?.length) {
+      return order.items.map((oi) => ({
+        id: oi.id,
+        product_name: oi.product_name || `Product #${oi.product_id ?? ''}`,
+        vendor_name: oi.vendor_name || 'Vendor',
+        price: Number(oi.price),
+        quantity: oi.quantity,
+        subtotal: Number(oi.price) * oi.quantity,
+        meal_type: oi.meal_type || 'lunch',
+        delivery_date: oi.delivery_date || (oi.delivery_time ? oi.delivery_time.slice(0, 10) : null),
+        slot_time: oi.delivery_time ? oi.delivery_time.slice(11, 16) : null,
+        image_url: null,
+      }));
+    }
+    return [];
+  }, [scheduledMeals, order]);
+
+  const total = useMemo(() => {
+    if (scheduledMeals?.length) {
+      return items.reduce((sum, i) => sum + i.subtotal, 0);
+    }
+    if (order) return Number(order.total_price);
+    return items.reduce((sum, i) => sum + i.subtotal, 0);
+  }, [scheduledMeals, order, items]);
+
+  const itemCount = useMemo(
+    () => items.reduce((sum, i) => sum + i.quantity, 0),
+    [items]
+  );
+
+  if (items.length === 0) return null;
+
+  const visibleItems = expanded ? items : items.slice(0, 3);
+
+  return (
+    <View style={styles.schedule111Card}>
+      {/* Top accent line */}
+      <View style={styles.schedule111Accent} />
+
+      {/* Header */}
+      <View style={styles.schedule111Header}>
+        <View style={styles.schedule111HeaderTop}>
+          {/* Badge that explicitly says 111 cart */}
+          <View style={styles.schedule111Badge}>
+            <Ionicons name="calendar" size={13} color={FudsColors.primary} />
+            <Text style={styles.schedule111BadgeText}>111 cart</Text>
+          </View>
+          <View style={styles.schedule111StatusBadge}>
+            <Text style={styles.schedule111StatusText}>Unpaid</Text>
+          </View>
+        </View>
+
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <View style={{ flex: 1, marginRight: 8 }}>
+            <Text style={styles.schedule111Title} numberOfLines={1}>
+              {order ? `111 Meal Plan #${order.id}` : '111 Meal Plan'}
+            </Text>
+            <Text style={styles.schedule111Subtitle}>
+              {items.length} plate{items.length === 1 ? '' : 's'} · {itemCount} dish{itemCount === 1 ? '' : 'es'} planned
+            </Text>
+          </View>
+          <Text style={styles.schedule111HeaderTotal}>₦{Math.round(total).toLocaleString()}</Text>
+        </View>
+
+        {/* Note banner explaining it is in 111 cart */}
+        <View style={styles.schedule111NoteBox}>
+          <Ionicons name="information-circle" size={16} color={FudsColors.primary} />
+          <Text style={styles.schedule111NoteText}>
+            Saved in your 111 cart. Review your scheduled meals and pay when you are ready.
+          </Text>
+        </View>
+      </View>
+
+      {/* Items list */}
+      <View style={styles.schedule111ItemsList}>
+        {visibleItems.map((item, idx) => {
+          const window = getMealWindow((item.meal_type as MealType) || 'lunch');
+          const slotLabel = formatDeliverySlot(item.delivery_date, item.slot_time);
+          const isLast = idx === visibleItems.length - 1 && items.length <= 3;
+
+          return (
+            <View
+              key={String(item.id)}
+              style={[styles.scheduleItemRow, isLast && { borderBottomWidth: 0 }]}
+            >
+              <View style={styles.scheduleItemImageShell}>
+                <Image
+                  source={{ uri: item.image_url || FudsImages.jollof }}
+                  style={styles.scheduleItemImage}
+                />
+              </View>
+
+              <View style={styles.scheduleItemDetails}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                  <View style={[styles.mealWindowPill, { backgroundColor: window.bg }]}>
+                    <Ionicons name={window.icon} size={10} color={window.tint} />
+                    <Text style={[styles.mealWindowPillText, { color: window.tint }]}>
+                      {window.label}
+                    </Text>
+                  </View>
+                  {slotLabel && (
+                    <Text style={styles.scheduleSlotText} numberOfLines={1}>
+                      {slotLabel}
+                    </Text>
+                  )}
+                </View>
+
+                <Text style={styles.scheduleItemTitle} numberOfLines={1}>
+                  {item.product_name}
+                </Text>
+                <Text style={styles.scheduleItemVendor} numberOfLines={1}>
+                  {item.vendor_name}
+                </Text>
+              </View>
+
+              <View style={styles.scheduleItemPriceCol}>
+                <Text style={styles.scheduleItemPrice}>
+                  ₦{Math.round(item.subtotal).toLocaleString()}
+                </Text>
+                <Text style={styles.scheduleItemQty}>× {item.quantity}</Text>
+              </View>
+            </View>
+          );
+        })}
+
+        {items.length > 3 && (
+          <TouchableOpacity
+            style={styles.scheduleToggleBtn}
+            onPress={() => setExpanded((prev) => !prev)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.scheduleToggleText}>
+              {expanded ? 'Show fewer items' : `+${items.length - 3} more meals`}
+            </Text>
+            <Ionicons
+              name={expanded ? 'chevron-up' : 'chevron-down'}
+              size={14}
+              color={FudsColors.primary}
+            />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {/* Footer */}
+      <View style={styles.schedule111Footer}>
+        <View style={styles.schedule111TotalCol}>
+          <Text style={styles.schedule111TotalLabel}>Total for 111 plan</Text>
+          <Text style={styles.schedule111TotalAmount}>₦{Math.round(total).toLocaleString()}</Text>
+        </View>
+
+        <View style={styles.schedule111Actions}>
+          {onClear && (
+            <TouchableOpacity
+              style={[
+                styles.schedule111ClearBtn,
+                (isClearing || isCheckingOut) && { opacity: 0.6 },
+              ]}
+              onPress={onClear}
+              disabled={isClearing || isCheckingOut}
+              activeOpacity={0.8}
+            >
+              {isClearing ? (
+                <ActivityIndicator size="small" color={FudsColors.destructive} />
+              ) : (
+                <Ionicons name="trash-outline" size={15} color={FudsColors.destructive} />
+              )}
+            </TouchableOpacity>
+          )}
+
+          <TouchableOpacity
+            style={styles.schedule111EditBtn}
+            onPress={onEdit}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="create-outline" size={15} color={FudsColors.primary} />
+            <Text style={styles.schedule111EditBtnText}>Edit in 111</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.schedule111PayBtn, isCheckingOut && { opacity: 0.6 }]}
+            onPress={onPay}
+            disabled={isCheckingOut}
+            activeOpacity={0.88}
+          >
+            {isCheckingOut ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <>
+                <Ionicons name="card-outline" size={15} color="#fff" />
+                <Text style={styles.schedule111PayBtnText}>Review & Pay</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
+      </View>
     </View>
   );
 }
@@ -461,8 +776,7 @@ function VendorCartCard({
 
 export default function OrdersScreen() {
   const insets = useSafeAreaInsets();
-  // Footer sits above the solid tab bar
-  const tabClearance = BottomTabInset + Math.max(insets.bottom, 8);
+  const tabClearance = floatingTabClearance(insets.bottom);
   const params = useLocalSearchParams<{ tab?: string | string[] }>();
   const requestedTab = readTabParam(params.tab);
 
@@ -470,10 +784,13 @@ export default function OrdersScreen() {
   const { cart, refreshCart, clearCart, updateItem } = useCart();
   const [orders, setOrders] = useState<OrderRead[]>([]);
   const [subscriptions, setSubscriptions] = useState<GrocerySubscriptionRead[]>([]);
+  const [scheduleWeek, setScheduleWeek] = useState<ScheduleWeekRead | null>(null);
   const [loading, setLoading] = useState(true);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [checkingOut, setCheckingOut] = useState(false);
+  const [clearingCart, setClearingCart] = useState(false);
+  const [checkingOutScheduleDraft, setCheckingOutScheduleDraft] = useState(false);
   const [vendorCheckingOutKey, setVendorCheckingOutKey] = useState<string | null>(null);
   const [vendorNames, setVendorNames] = useState<Record<number, string>>({});
 
@@ -490,12 +807,14 @@ export default function OrdersScreen() {
     try {
       setError(null);
       setOrdersLoading(true);
-      const [all, subs] = await Promise.all([
+      const [all, subs, week] = await Promise.all([
         ordersApi.listOrders(),
         marketplaceApi.listShoppingLists().catch(() => [] as GrocerySubscriptionRead[]),
+        scheduleApi.getWeek().catch(() => null),
       ]);
       setOrders(all);
       setSubscriptions(subs);
+      setScheduleWeek(week);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load orders');
     } finally {
@@ -521,6 +840,23 @@ export default function OrdersScreen() {
     })();
   }, [loadCart, loadOrders]);
 
+  // Real-time listener: actively update orders / 111 cart whenever meals are chosen in schedule
+  useEffect(() => {
+    const unsubscribe = scheduleEvents.subscribe(() => {
+      loadOrders();
+    });
+    return unsubscribe;
+  }, [loadOrders]);
+
+  // Actively check for schedule updates while user is viewing the Cart tab
+  useEffect(() => {
+    if (segment !== 'cart') return;
+    const interval = setInterval(() => {
+      loadOrders();
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [segment, loadOrders]);
+
   useFocusEffect(
     useCallback(() => {
       const next = requestedTab;
@@ -536,11 +872,12 @@ export default function OrdersScreen() {
   const handleSegmentChange = useCallback(
     (nextSegment: Segment) => {
       setSegment(nextSegment);
-      if (nextSegment === 'ongoing' || nextSegment === 'history') {
-        loadOrders();
+      loadOrders();
+      if (nextSegment === 'cart') {
+        loadCart();
       }
     },
-    [loadOrders]
+    [loadCart, loadOrders]
   );
 
   const changeQuantity = (item: CartItemRead, delta: number) => {
@@ -550,25 +887,48 @@ export default function OrdersScreen() {
     });
   };
 
-  const handleClearCart = () => {
-    Alert.alert(
-      'Clear Cart',
-      'Are you sure you want to remove all items from all stores in your cart? This cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Clear Cart',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await clearCart();
-            } catch (err) {
-              setError(err instanceof Error ? err.message : 'Could not clear cart');
-            }
-          },
-        },
-      ]
-    );
+  const [clearing111, setClearing111] = useState(false);
+
+  // Clear only the 111 plan meals
+  const handleClear111Plan = async () => {
+    if (clearing111 || schedule111Meals.length === 0) return;
+    setClearing111(true);
+    setError(null);
+    try {
+      await Promise.all(
+        schedule111Meals.map((meal) =>
+          scheduleApi.remove(Number(meal.id)).catch(() => {})
+        )
+      );
+      scheduleEvents.emitChange();
+      await loadOrders();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not clear 111 plan');
+    } finally {
+      setClearing111(false);
+    }
+  };
+
+  const handleClearCart = async () => {
+    if (clearingCart || checkingOut || vendorCheckingOutKey != null || clearing111) return;
+    setClearingCart(true);
+    setError(null);
+    try {
+      await clearCart();
+      if (schedule111Meals.length > 0) {
+        await Promise.all(
+          schedule111Meals.map((meal) =>
+            scheduleApi.remove(Number(meal.id)).catch(() => {})
+          )
+        );
+        scheduleEvents.emitChange();
+      }
+      await loadOrders();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not clear cart');
+    } finally {
+      setClearingCart(false);
+    }
   };
 
   const openPayment = (orderId: number, total?: number) => {
@@ -580,6 +940,21 @@ export default function OrdersScreen() {
         ...(total != null ? { total: String(total) } : {}),
       },
     });
+  };
+
+  // 111 schedule draft checkout — user taps "Review & Pay" in the cart segment
+  const handleScheduleDraftCheckout = async () => {
+    setCheckingOutScheduleDraft(true);
+    setError(null);
+    try {
+      const order = await scheduleApi.checkout({});
+      await loadOrders();
+      openPayment(order.id, Number(order.total_price));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start checkout for 111 plan');
+    } finally {
+      setCheckingOutScheduleDraft(false);
+    }
   };
 
   // Individual vendor checkout
@@ -704,10 +1079,44 @@ export default function OrdersScreen() {
   }, [orders, subscriptions]);
   const historyOrders = useMemo(() => orders.filter(isHistoryOrder), [orders]);
 
+  // Unpaid 111 schedule order sitting in cart (should NOT appear in Ongoing)
+  const schedule111DraftOrder = useMemo<OrderRead | null>(
+    () =>
+      orders.find(
+        (o) =>
+          isSchedule111Order(o) &&
+          o.payment_status !== 'paid' &&
+          !TERMINAL_ORDER_STATUSES.has(o.status)
+      ) ?? null,
+    [orders]
+  );
+
+  // Scheduled meals from the current week draft (used when no order object exists yet).
+  // Each day's `meals` is a Record<mealType, ScheduledMealRead[]>, so we flatten the values.
+  const schedule111Meals = useMemo<ScheduledMealRead[]>(() => {
+    if (!scheduleWeek?.days) return [];
+    return scheduleWeek.days.flatMap((d) =>
+      d.meals ? Object.values(d.meals).flat() : []
+    );
+  }, [scheduleWeek]);
+
+  // Show the 111 cart card ONLY if there are actually active scheduled meals in the plan
+  const showSchedule111Card = schedule111Meals.length > 0;
+
+  // Total items in 111 cart (from active draft meals)
+  const scheduleCartCount = useMemo(() => {
+    if (schedule111Meals.length > 0) {
+      return schedule111Meals.reduce((sum, m) => sum + (m.quantity || 1), 0);
+    }
+    return 0;
+  }, [schedule111Meals]);
+
+  const totalCartCount = (cart?.item_count ?? 0) + scheduleCartCount;
+
   if (loading) {
     return (
-      <SafeAreaView style={styles.centered} edges={['top']}>
-        <ActivityIndicator color={FudsColors.primary} size="large" />
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <OrdersScreenSkeleton />
       </SafeAreaView>
     );
   }
@@ -739,7 +1148,7 @@ export default function OrdersScreen() {
               style={[styles.segmentText, segment === 'cart' && styles.segmentTextActive]}
             >
               Cart
-              {(cart?.item_count ?? 0) > 0 ? ` (${cart?.item_count})` : ''}
+              {totalCartCount > 0 ? ` (${totalCartCount})` : ''}
             </Text>
           </TouchableOpacity>
 
@@ -794,6 +1203,19 @@ export default function OrdersScreen() {
           <FlatList
             data={vendorGroups}
             keyExtractor={(group) => group.key}
+            ListHeaderComponent={
+              showSchedule111Card ? (
+                <Schedule111CartCard
+                  order={schedule111DraftOrder}
+                  scheduledMeals={schedule111Meals}
+                  isCheckingOut={checkingOutScheduleDraft}
+                  isClearing={clearing111}
+                  onPay={handleScheduleDraftCheckout}
+                  onEdit={() => router.push('/(app)/(tabs)/schedule' as any)}
+                  onClear={handleClear111Plan}
+                />
+              ) : null
+            }
             contentContainerStyle={{
               paddingHorizontal: Spacing.three,
               paddingTop: Spacing.one,
@@ -801,22 +1223,6 @@ export default function OrdersScreen() {
               flexGrow: 1,
             }}
             showsVerticalScrollIndicator={false}
-            ListHeaderComponent={
-              !isEmpty ? (
-                <View style={styles.cartTopBar}>
-
-                  <TouchableOpacity
-                    style={styles.clearCartTopBtn}
-                    onPress={handleClearCart}
-                    disabled={checkingOut || vendorCheckingOutKey != null}
-                    activeOpacity={0.75}
-                  >
-                    <Ionicons name="trash-outline" size={14} color={FudsColors.destructive} />
-                    <Text style={styles.clearCartTopBtnText}>Clear cart</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null
-            }
             renderItem={({ item: group }) => (
               <VendorCartCard
                 group={group}
@@ -826,71 +1232,65 @@ export default function OrdersScreen() {
                 disabled={checkingOut || vendorCheckingOutKey != null}
               />
             )}
-            ListFooterComponent={
-              !isEmpty && vendorGroups.length > 1 ? (
-                <View style={styles.listFooterClearWrap}>
+            ListEmptyComponent={
+              showSchedule111Card ? null : (
+                <View style={styles.emptyState}>
+                  <View style={styles.emptyIconWrap}>
+                    <Ionicons name="cart-outline" size={40} color={FudsColors.primary} />
+                  </View>
+                  <Text style={styles.emptyTitle}>Your cart is empty</Text>
+                  <Text style={styles.emptySubtitle}>
+                    Browse vendors from Home, then check out here.
+                  </Text>
                   <TouchableOpacity
-                    style={styles.clearCartListBtn}
-                    onPress={handleClearCart}
-                    disabled={checkingOut || vendorCheckingOutKey != null}
-                    activeOpacity={0.75}
+                    style={styles.browseBtn}
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      router.push('/(app)/(tabs)/' as any);
+                    }}
                   >
-                    <Ionicons name="trash-outline" size={14} color={FudsColors.destructive} />
-                    <Text style={styles.clearCartListBtnText}>Clear cart</Text>
+                    <Text style={styles.browseBtnText}>Browse vendors</Text>
+                    <Ionicons name="arrow-forward" size={14} color={FudsColors.primary} />
                   </TouchableOpacity>
                 </View>
-              ) : null
-            }
-            ListEmptyComponent={
-              <View style={styles.emptyState}>
-                <View style={styles.emptyIconWrap}>
-                  <Ionicons name="cart-outline" size={40} color={FudsColors.primary} />
-                </View>
-                <Text style={styles.emptyTitle}>Your cart is empty</Text>
-                <Text style={styles.emptySubtitle}>
-                  Browse vendors from Home, then check out here.
-                </Text>
-                <TouchableOpacity
-                  style={styles.browseBtn}
-                  activeOpacity={0.85}
-                  onPress={() => {
-                     
-                    router.push('/(app)/(tabs)/' as any);
-                  }}
-                >
-                  <Text style={styles.browseBtnText}>Browse vendors</Text>
-                  <Ionicons name="arrow-forward" size={14} color={FudsColors.primary} />
-                </TouchableOpacity>
-              </View>
+              )
             }
           />
 
           {!isEmpty && (
-            <View style={[styles.footer, { paddingBottom: tabClearance }]}>
+            <View style={[styles.footer, { bottom: tabClearance }]} pointerEvents="box-none">
               <View style={styles.footerInner}>
-                {/* Checkout actions row: Clear cart + Place & Pay */}
                 <View style={styles.checkoutActionsRow}>
                   <TouchableOpacity
                     style={[
                       styles.clearCartBtn,
-                      (checkingOut || vendorCheckingOutKey != null) && { opacity: 0.5 },
+                      (checkingOut || clearingCart || vendorCheckingOutKey != null) && {
+                        opacity: 0.5,
+                      },
                     ]}
-                    onPress={handleClearCart}
-                    disabled={checkingOut || vendorCheckingOutKey != null}
+                    onPress={() => void handleClearCart()}
+                    disabled={checkingOut || clearingCart || vendorCheckingOutKey != null}
                     activeOpacity={0.75}
+                    hitSlop={8}
                   >
-                    <Ionicons name="trash-outline" size={15} color={FudsColors.destructive} />
-                    <Text style={styles.clearCartBtnText}>Clear cart</Text>
+                    {clearingCart ? (
+                      <ActivityIndicator color={FudsColors.destructive} size="small" />
+                    ) : (
+                      <Ionicons name="trash-outline" size={15} color={FudsColors.destructive} />
+                    )}
+                    <Text style={styles.clearCartBtnText}>
+                      {clearingCart ? 'Clearing…' : 'Clear cart'}
+                    </Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     style={[
                       styles.placeAndPayBtn,
-                      (checkingOut || vendorCheckingOutKey != null) &&
+                      (checkingOut || clearingCart || vendorCheckingOutKey != null) &&
                         styles.placeAndPayBtnDisabled,
                     ]}
                     onPress={handleCheckout}
-                    disabled={checkingOut || vendorCheckingOutKey != null}
+                    disabled={checkingOut || clearingCart || vendorCheckingOutKey != null}
                     activeOpacity={0.88}
                   >
                     {checkingOut ? (
@@ -940,7 +1340,10 @@ export default function OrdersScreen() {
           }}
           ListEmptyComponent={
             ordersLoading ? (
-              <ActivityIndicator color={FudsColors.primary} style={{ marginTop: 48 }} />
+              <View style={{ gap: 14 }}>
+                <CartCardSkeleton />
+                <CartCardSkeleton />
+              </View>
             ) : (
               <View style={styles.emptyState}>
                 <View style={[styles.emptyIconWrap, { backgroundColor: 'rgba(29,158,117,0.12)' }]}>
@@ -986,7 +1389,10 @@ export default function OrdersScreen() {
           )}
           ListEmptyComponent={
             ordersLoading ? (
-              <ActivityIndicator color={FudsColors.primary} style={{ marginTop: 48 }} />
+              <View style={{ gap: 14 }}>
+                <CartCardSkeleton />
+                <CartCardSkeleton />
+              </View>
             ) : (
               <View style={styles.emptyState}>
                 <View style={[styles.emptyIconWrap, { backgroundColor: '#FEF3C7' }]}>
@@ -1285,16 +1691,19 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
+    zIndex: 50,
     backgroundColor: FudsColors.background,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: 1,
     borderTopColor: FudsColors.border,
     ...FudsShadow.md,
+    elevation: 30,
   },
   footerInner: {
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.three,
+    paddingBottom: Spacing.two,
     gap: 12,
   },
   totalRow: {
@@ -1311,57 +1720,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
-  // Cart top-bar (item count + inline clear button)
-  cartTopBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: Spacing.two,
-  },
-  cartTopCount: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: FudsColors.mutedForeground,
-  },
-  clearCartTopBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: FudsRadius.md,
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
-    backgroundColor: '#FEF2F2',
-  },
-  clearCartTopBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: FudsColors.destructive,
-  },
-
-  // List footer clear button (shown below multiple vendor cards)
-  listFooterClearWrap: {
-    alignItems: 'center',
-    paddingVertical: Spacing.two,
-  },
-  clearCartListBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: FudsRadius.full,
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
-    backgroundColor: '#FEF2F2',
-  },
-  clearCartListBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: FudsColors.destructive,
-  },
-
   clearCartBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1498,5 +1856,253 @@ const styles = StyleSheet.create({
     color: FudsColors.primary,
     textTransform: 'uppercase',
     letterSpacing: 0.3,
+  },
+
+  // ─── Schedule 111 Cart Card ──────────────────────────────────────────────
+  schedule111Card: {
+    backgroundColor: FudsColors.card,
+    borderRadius: FudsRadius.xl,
+    overflow: 'hidden',
+    marginBottom: Spacing.three,
+    ...FudsShadow.sm,
+    borderWidth: 1,
+    borderColor: 'rgba(29,158,117,0.18)',
+  },
+  schedule111Accent: {
+    height: 4,
+    backgroundColor: FudsColors.primary,
+    width: '100%',
+  },
+  schedule111Header: {
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.two,
+  },
+  schedule111HeaderTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 6,
+  },
+  schedule111Badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: FudsColors.primary,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: FudsRadius.full,
+  },
+  schedule111BadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: FudsColors.primaryForeground,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  schedule111StatusBadge: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: FudsRadius.full,
+  },
+  schedule111StatusText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#B45309',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  schedule111Title: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: FudsColors.foreground,
+  },
+  schedule111Subtitle: {
+    fontSize: 12,
+    color: FudsColors.mutedForeground,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  schedule111HeaderTotal: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: FudsColors.primary,
+    alignSelf: 'flex-end',
+    marginTop: 4,
+  },
+  schedule111NoteBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    backgroundColor: 'rgba(29,158,117,0.08)',
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 8,
+    borderRadius: FudsRadius.md,
+    marginHorizontal: Spacing.three,
+    marginBottom: Spacing.two,
+  },
+  schedule111NoteText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: FudsColors.primary,
+    lineHeight: 18,
+  },
+  schedule111ItemsList: {
+    paddingHorizontal: Spacing.three,
+    gap: 0,
+  },
+  scheduleItemRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingVertical: Spacing.two,
+    borderBottomWidth: 1,
+    borderBottomColor: FudsColors.border,
+    gap: 10,
+  },
+  scheduleItemImageShell: {
+    width: 44,
+    height: 44,
+    borderRadius: FudsRadius.md,
+    overflow: 'hidden',
+    backgroundColor: FudsColors.muted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scheduleItemImage: {
+    width: 44,
+    height: 44,
+  },
+  scheduleItemDetails: {
+    flex: 1,
+    gap: 2,
+  },
+  mealWindowPill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: FudsRadius.full,
+    marginBottom: 3,
+  },
+  mealWindowPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  scheduleSlotText: {
+    fontSize: 11,
+    color: FudsColors.mutedForeground,
+    fontWeight: '600',
+  },
+  scheduleItemTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: FudsColors.foreground,
+  },
+  scheduleItemVendor: {
+    fontSize: 11,
+    color: FudsColors.mutedForeground,
+    fontWeight: '600',
+  },
+  scheduleItemPriceCol: {
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  scheduleItemPrice: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: FudsColors.foreground,
+  },
+  scheduleItemQty: {
+    fontSize: 11,
+    color: FudsColors.mutedForeground,
+    fontWeight: '600',
+  },
+  scheduleToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 10,
+    marginHorizontal: Spacing.three,
+  },
+  scheduleToggleText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: FudsColors.primary,
+  },
+  schedule111Footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.three,
+    borderTopWidth: 1,
+    borderTopColor: FudsColors.border,
+    gap: 12,
+  },
+  schedule111TotalCol: {
+    flex: 1,
+  },
+  schedule111TotalLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: FudsColors.mutedForeground,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  schedule111TotalAmount: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: FudsColors.foreground,
+    marginTop: 1,
+  },
+  schedule111Actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  schedule111EditBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: FudsRadius.md,
+    borderWidth: 1.5,
+    borderColor: FudsColors.primary,
+    backgroundColor: FudsColors.card,
+  },
+  schedule111EditBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: FudsColors.primary,
+  },
+  schedule111PayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: FudsRadius.md,
+    backgroundColor: FudsColors.primary,
+  },
+  schedule111PayBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: FudsColors.primaryForeground,
+  },
+  schedule111ClearBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderRadius: FudsRadius.md,
+    borderWidth: 1,
+    borderColor: '#FEE2E2',
+    backgroundColor: '#FEF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

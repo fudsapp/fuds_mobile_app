@@ -25,6 +25,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AddressEditModal } from '@/components/ui/address-edit-modal';
 import { AnimatedPressable } from '@/components/ui/animated-pressable';
 import { QtyButton } from '@/components/ui/qty-button';
+import { FeaturedRowSkeleton, VendorListSkeleton } from '@/components/ui/skeleton';
 import { FALLBACK_CATEGORIES, getCategoryVisual } from '@/constants/browse';
 import {
   BottomTabInset,
@@ -343,6 +344,14 @@ export default function HomeScreen() {
             </TouchableOpacity>
 
             {/* Featured */}
+            {loading && featured.length === 0 ? (
+              <>
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>Featured ✨</Text>
+                </View>
+                <FeaturedRowSkeleton />
+              </>
+            ) : null}
             {featured.length > 0 && (
               <>
                 <View style={styles.sectionHeader}>
@@ -493,7 +502,7 @@ export default function HomeScreen() {
         }}
         ListEmptyComponent={
           loading ? (
-            <ActivityIndicator color={FudsColors.primary} style={{ marginTop: 40 }} />
+            <VendorListSkeleton count={4} />
           ) : (
             <View style={styles.emptyBox}>
               <View style={styles.emptyShape}>

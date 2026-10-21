@@ -7,7 +7,6 @@ import { router } from 'expo-router';
 import { useFocusEffect } from "expo-router/react-navigation";
 import { useCallback, useMemo, useState } from 'react';
 import {
-    ActivityIndicator,
     Image,
     Platform,
     RefreshControl,
@@ -20,6 +19,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FudsButton } from '@/components/ui/fuds-button';
+import { ScheduleScreenSkeleton } from '@/components/ui/skeleton';
 import {
     MEAL_WINDOWS,
     formatNaira,
@@ -41,11 +41,26 @@ import {
     type ScheduleWeekRead,
     type ScheduledMealRead,
 } from '@/lib/api';
+import { scheduleEvents } from '@/lib/schedule-events';
 
 function prettyDate(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
   return dt.toLocaleDateString('en-NG', { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+function mealsOnDay(day: ScheduleDayRead | undefined): ScheduledMealRead[] {
+  if (!day) return [];
+  return MEAL_WINDOWS.flatMap((w) => {
+    const raw = day.meals?.[w.meal_type] as ScheduledMealRead[] | ScheduledMealRead | undefined;
+    if (Array.isArray(raw)) return raw;
+    if (raw) return [raw];
+    return [];
+  });
+}
+
+function isPayableMeal(meal: ScheduledMealRead): boolean {
+  return Boolean(meal.product_id) && meal.status !== 'confirmed';
 }
 
 export default function ScheduleScreen() {
@@ -117,21 +132,27 @@ export default function ScheduleScreen() {
     [selectedDay]
   );
 
-  const filledMeals = useMemo(() => {
-    if (!selectedDay) return [];
-    return MEAL_WINDOWS.flatMap((w) => mealsFor(w.meal_type)).filter(
-      (m) => Boolean(m.product_id) && m.status !== 'confirmed'
-    );
-  }, [selectedDay, mealsFor]);
+  const filledMeals = useMemo(
+    () => mealsOnDay(selectedDay).filter(isPayableMeal),
+    [selectedDay]
+  );
 
-  const confirmedCount = useMemo(() => {
-    if (!selectedDay) return 0;
-    return MEAL_WINDOWS.flatMap((w) => mealsFor(w.meal_type)).filter(
-      (m) => m.status === 'confirmed'
-    ).length;
-  }, [selectedDay, mealsFor]);
+  const weekFilledMeals = useMemo(() => {
+    if (!week) return [];
+    return week.days.flatMap((day) => (day.is_past ? [] : mealsOnDay(day).filter(isPayableMeal)));
+  }, [week]);
 
-  const planTotal = filledMeals.reduce((sum, meal) => sum + (meal.subtotal ?? 0), 0);
+  const confirmedCount = useMemo(
+    () => mealsOnDay(selectedDay).filter((m) => m.status === 'confirmed').length,
+    [selectedDay]
+  );
+
+  const dayTotal = filledMeals.reduce((sum, meal) => sum + (meal.subtotal ?? 0), 0);
+  const weekTotal = weekFilledMeals.reduce((sum, meal) => sum + (meal.subtotal ?? 0), 0);
+  const weekDayCount = useMemo(() => {
+    const dates = new Set(weekFilledMeals.map((meal) => meal.delivery_date));
+    return dates.size;
+  }, [weekFilledMeals]);
 
   const setDraftTime = (mealType: MealType, slotTime: string) => {
     if (!selectedDay || selectedDay.is_past) return;
@@ -145,6 +166,7 @@ export default function ScheduleScreen() {
       try {
         await scheduleApi.remove(meal.id);
         await loadWeek();
+        scheduleEvents.emitChange();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not remove meal');
       } finally {
@@ -156,6 +178,7 @@ export default function ScheduleScreen() {
     try {
       await scheduleApi.update(meal.id, { quantity: next });
       await loadWeek();
+      scheduleEvents.emitChange();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update quantity');
     } finally {
@@ -182,11 +205,12 @@ export default function ScheduleScreen() {
   };
 
   const handleCheckout = async () => {
-    if (!selectedDay || filledMeals.length === 0) return;
+    if (weekFilledMeals.length === 0) return;
     setCheckingOut(true);
     setError(null);
     try {
-      const order = await scheduleApi.checkout({ delivery_date: selectedDay.date });
+      const order = await scheduleApi.checkout({});
+      scheduleEvents.emitChange();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       router.push({
         pathname: '/(app)/payment/[orderId]' as any,
@@ -204,14 +228,14 @@ export default function ScheduleScreen() {
 
   if (loading && !week) {
     return (
-      <SafeAreaView style={styles.centered} edges={['top']}>
-        <ActivityIndicator color={FudsColors.primary} size="large" />
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <ScheduleScreenSkeleton />
       </SafeAreaView>
     );
   }
 
-  const footerVisible = filledMeals.length > 0;
-  const bottomPad = (footerVisible ? 150 : 24) + tabClearance + (footerVisible ? footerLift : 0);
+  const footerVisible = weekFilledMeals.length > 0;
+  const bottomPad = (footerVisible ? 188 : 24) + tabClearance + (footerVisible ? footerLift : 0);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -253,6 +277,7 @@ export default function ScheduleScreen() {
         >
           {(week?.days ?? []).map((day) => {
             const active = day.date === selectedDay?.date;
+            const unpaidCount = mealsOnDay(day).filter(isPayableMeal).length;
             return (
               <TouchableOpacity
                 key={day.date}
@@ -271,7 +296,11 @@ export default function ScheduleScreen() {
                 </Text>
                 {day.is_today ? (
                   <Text style={[styles.todayTag, active && styles.todayTagActive]}>Today</Text>
-                ) : null}
+                ) : unpaidCount > 0 ? (
+                  <View style={[styles.dayDot, active && styles.dayDotActive]} />
+                ) : (
+                  <View style={styles.dayDotSpacer} />
+                )}
               </TouchableOpacity>
             );
           })}
@@ -454,13 +483,23 @@ export default function ScheduleScreen() {
           style={[styles.footer, { bottom: footerLift, paddingBottom: tabClearance }]}
         >
           <View style={styles.footerMeta}>
-            <Text style={styles.footerCount}>
-              {filledMeals.length} meal{filledMeals.length === 1 ? '' : 's'} · {prettyDate(selectedDay!.date)}
-            </Text>
-            <Text style={styles.footerTotal}>{formatNaira(planTotal)}</Text>
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={styles.footerCount}>
+                {filledMeals.length} meal{filledMeals.length === 1 ? '' : 's'} ·{' '}
+                {selectedDay ? prettyDate(selectedDay.date) : 'This day'}
+              </Text>
+              <Text style={styles.footerWeekCount}>
+                {weekFilledMeals.length} meal{weekFilledMeals.length === 1 ? '' : 's'} ·{' '}
+                {weekDayCount} day{weekDayCount === 1 ? '' : 's'}
+              </Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={styles.footerTotal}>{formatNaira(dayTotal)}</Text>
+              <Text style={styles.footerWeekTotal}>{formatNaira(weekTotal)}</Text>
+            </View>
           </View>
           <FudsButton
-            label={`Schedule & pay ${filledMeals.length} meal${filledMeals.length === 1 ? '' : 's'}`}
+            label={`Schedule & pay ${weekFilledMeals.length} meal${weekFilledMeals.length === 1 ? '' : 's'}`}
             loading={checkingOut}
             onPress={handleCheckout}
           />
@@ -712,5 +751,21 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   footerCount: { fontSize: 13, fontWeight: '700', color: FudsColors.mutedForeground },
-  footerTotal: { fontSize: 16, fontWeight: '800', color: FudsColors.foreground },
+  footerWeekCount: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: FudsColors.foreground,
+    marginTop: 3,
+  },
+  footerTotal: { fontSize: 14, fontWeight: '700', color: FudsColors.mutedForeground },
+  footerWeekTotal: { fontSize: 16, fontWeight: '900', color: FudsColors.foreground, marginTop: 2 },
+  dayDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: FudsColors.primary,
+    marginTop: 4,
+  },
+  dayDotActive: { backgroundColor: FudsColors.secondary },
+  dayDotSpacer: { height: 6, marginTop: 4 },
 });

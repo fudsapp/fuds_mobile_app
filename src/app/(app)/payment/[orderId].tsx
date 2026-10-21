@@ -25,6 +25,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from "expo-router/react-navigation";
 
 import { FudsButton } from '@/components/ui/fuds-button';
+import { PaymentScreenSkeleton } from '@/components/ui/skeleton';
+import { formatSlotLabel } from '@/constants/schedule';
 import {
   FudsColors,
   FudsRadius,
@@ -36,6 +38,7 @@ import {
   paymentsApi,
   type InitializePaymentResponse,
   type InitializeTransferResponse,
+  type OrderItemRead,
   type OrderRead,
 } from '@/lib/api';
 import { safeGoBack } from '@/lib/navigation';
@@ -54,6 +57,51 @@ type Phase =
 function isPaidStatus(status?: string | null): boolean {
   const s = (status ?? '').toLowerCase();
   return s === 'paid' || s === 'success';
+}
+
+function prettyLongDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(y, m - 1, d).toLocaleDateString('en-NG', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function mealTypeLabel(value?: string | null): string | null {
+  if (!value) return null;
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function slotFromDelivery(iso?: string | null): string | null {
+  if (!iso) return null;
+  const timePart = iso.includes('T') ? iso.split('T')[1] : iso;
+  const hhmm = timePart.slice(0, 5);
+  if (!/^\d{2}:\d{2}$/.test(hhmm)) return null;
+  return formatSlotLabel(hhmm);
+}
+
+const MEAL_TYPE_ORDER = ['breakfast', 'lunch', 'dinner'];
+
+function groupItemsByMealType(items: OrderItemRead[]): { key: string; label: string | null; items: OrderItemRead[] }[] {
+  const map = new Map<string, OrderItemRead[]>();
+  for (const item of items) {
+    const key = item.meal_type || '';
+    if (!map.has(key)) map.set(key, []);
+    map.get(key)!.push(item);
+  }
+  return Array.from(map.entries())
+    .sort(([a], [b]) => {
+      const ai = MEAL_TYPE_ORDER.indexOf(a);
+      const bi = MEAL_TYPE_ORDER.indexOf(b);
+      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+    })
+    .map(([key, grouped]) => ({
+      key,
+      label: mealTypeLabel(key),
+      items: grouped,
+    }));
 }
 
 export default function PaymentScreen() {
@@ -235,9 +283,8 @@ export default function PaymentScreen() {
 
   if (phase === 'loading') {
     return (
-      <SafeAreaView style={styles.centered} edges={['top']}>
-        <ActivityIndicator color={FudsColors.primary} size="large" />
-        <Text style={styles.loadingText}>Preparing payment…</Text>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <PaymentScreenSkeleton />
       </SafeAreaView>
     );
   }
@@ -434,23 +481,50 @@ export default function PaymentScreen() {
 function OrderSummaryCard({
   order,
   orderId,
-  amountLabel,
+  amountLabel: _amountLabel,
 }: {
   order: OrderRead | null;
   orderId: number;
   amountLabel: string;
 }) {
-  // Group items by vendor_name for multi-vendor orders
+  const isSchedule111 = useMemo(
+    () => Boolean(order?.items?.some((item) => item.delivery_date || item.meal_type)),
+    [order]
+  );
+
+  const dayGroups = useMemo(() => {
+    if (!order?.items?.length || !isSchedule111) return [];
+    const map = new Map<string, OrderItemRead[]>();
+    for (const item of order.items) {
+      const key =
+        item.delivery_date ||
+        (item.delivery_time ? item.delivery_time.slice(0, 10) : 'Scheduled');
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(item);
+    }
+    return Array.from(map.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, items]) => ({
+        date,
+        label: prettyLongDate(date),
+        items,
+        total: items.reduce((sum, i) => sum + Number(i.price) * i.quantity, 0),
+        count: items.reduce((sum, i) => sum + i.quantity, 0),
+      }));
+  }, [order, isSchedule111]);
+
+  const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
+
   const vendorGroups = useMemo(() => {
-    if (!order?.items?.length) return [];
-    const map = new Map<string, typeof order.items>();
+    if (!order?.items?.length || isSchedule111) return [];
+    const map = new Map<string, OrderItemRead[]>();
     for (const item of order.items) {
       const key = item.vendor_name ?? 'Vendor';
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(item);
     }
     return Array.from(map.entries()).map(([vendor, items]) => ({ vendor, items }));
-  }, [order]);
+  }, [order, isSchedule111]);
 
   const subtotal = useMemo(() => {
     if (!order?.items?.length) return null;
@@ -463,21 +537,112 @@ function OrderSummaryCard({
     return diff > 0 ? diff : null;
   }, [order, subtotal]);
 
+  const toggleDay = (date: string, index: number) => {
+    setOpenDays((prev) => ({
+      ...prev,
+      [date]: !(prev[date] ?? index === 0),
+    }));
+  };
+
   return (
     <View style={styles.summaryCard}>
-      {/* Header */}
       <View style={styles.summaryHeader}>
         <View>
           <Text style={styles.summaryLabel}>Order #{orderId}</Text>
         </View>
-        <View style={[styles.summaryBadge]}>
-          <Ionicons name="receipt-outline" size={15} color={FudsColors.primary} />
-          <Text style={styles.summaryBadgeText}>Summary</Text>
+        <View style={styles.summaryBadge}>
+          <Ionicons
+            name={isSchedule111 ? 'calendar-outline' : 'receipt-outline'}
+            size={15}
+            color={FudsColors.primary}
+          />
+          <Text style={styles.summaryBadgeText}>{isSchedule111 ? '111 plan' : 'Summary'}</Text>
         </View>
       </View>
 
-      {/* Line items grouped by vendor */}
-      {vendorGroups.length > 0 && (
+      {isSchedule111 && dayGroups.length > 0 ? (
+        <View style={styles.summaryItems}>
+          {dayGroups.map((group, gi) => {
+            const expanded = openDays[group.date] ?? gi === 0;
+            const mealGroups = groupItemsByMealType(group.items);
+            return (
+              <View key={group.date} style={gi > 0 ? styles.dayGroupSep : undefined}>
+                <TouchableOpacity
+                  style={styles.dayGroupHeader}
+                  onPress={() => toggleDay(group.date, gi)}
+                  activeOpacity={0.8}
+                >
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={styles.dayGroupTitle}>{group.label}</Text>
+                    <Text style={styles.dayGroupMeta}>
+                      {group.count} meal{group.count === 1 ? '' : 's'}
+                    </Text>
+                  </View>
+                  <Text style={styles.dayGroupTotal}>
+                    ₦{group.total.toLocaleString()}
+                  </Text>
+                  <Ionicons
+                    name={expanded ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color={FudsColors.mutedForeground}
+                  />
+                </TouchableOpacity>
+                {expanded
+                  ? mealGroups.map((mealGroup) => (
+                      <View key={`${group.date}-${mealGroup.key || 'meal'}`}>
+                        {mealGroup.label ? (
+                          <Text style={styles.mealTypeLabel}>{mealGroup.label}</Text>
+                        ) : null}
+                        {mealGroup.items.map((item, ii) => {
+                          const slot = slotFromDelivery(item.delivery_time);
+                          return (
+                            <View key={ii} style={styles.summaryLineRow}>
+                              <View style={{ flex: 1, paddingRight: 8 }}>
+                                <Text style={styles.summaryItemName} numberOfLines={2}>
+                                  {item.product_name ?? 'Item'}
+                                  <Text style={styles.summaryItemQty}> ×{item.quantity}</Text>
+                                </Text>
+                                <Text style={styles.summaryItemMeta} numberOfLines={1}>
+                                  {[item.vendor_name, slot].filter(Boolean).join(' · ')}
+                                </Text>
+                              </View>
+                              <Text style={styles.summaryItemPrice}>
+                                ₦{(Number(item.price) * item.quantity).toLocaleString()}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    ))
+                  : null}
+              </View>
+            );
+          })}
+
+          <View style={styles.summaryDivider} />
+
+          {subtotal != null && (
+            <View style={styles.summaryLineRow}>
+              <Text style={styles.summaryTotLabel}>Subtotal</Text>
+              <Text style={styles.summaryTotValue}>₦{subtotal.toLocaleString()}</Text>
+            </View>
+          )}
+          {deliveryFee != null && (
+            <View style={styles.summaryLineRow}>
+              <Text style={styles.summaryTotLabel}>Delivery</Text>
+              <Text style={styles.summaryTotValue}>₦{deliveryFee.toLocaleString()}</Text>
+            </View>
+          )}
+          {order && (
+            <View style={[styles.summaryLineRow, styles.summaryTotalRow]}>
+              <Text style={styles.summaryGrandLabel}>Total</Text>
+              <Text style={styles.summaryGrandValue}>
+                ₦{Number(order.total_price).toLocaleString()}
+              </Text>
+            </View>
+          )}
+        </View>
+      ) : vendorGroups.length > 0 ? (
         <View style={styles.summaryItems}>
           {vendorGroups.map(({ vendor, items }, gi) => (
             <View key={gi} style={gi > 0 ? styles.vendorGroupSep : undefined}>
@@ -498,30 +663,20 @@ function OrderSummaryCard({
             </View>
           ))}
 
-          {/* Divider */}
           <View style={styles.summaryDivider} />
 
-          {/* Subtotal */}
           {subtotal != null && (
             <View style={styles.summaryLineRow}>
               <Text style={styles.summaryTotLabel}>Subtotal</Text>
-              <Text style={styles.summaryTotValue}>
-                ₦{subtotal.toLocaleString()}
-              </Text>
+              <Text style={styles.summaryTotValue}>₦{subtotal.toLocaleString()}</Text>
             </View>
           )}
-
-          {/* Delivery fee (if backend embeds it in total) */}
           {deliveryFee != null && (
             <View style={styles.summaryLineRow}>
               <Text style={styles.summaryTotLabel}>Delivery</Text>
-              <Text style={styles.summaryTotValue}>
-                ₦{deliveryFee.toLocaleString()}
-              </Text>
+              <Text style={styles.summaryTotValue}>₦{deliveryFee.toLocaleString()}</Text>
             </View>
           )}
-
-          {/* Total */}
           {order && (
             <View style={[styles.summaryLineRow, styles.summaryTotalRow]}>
               <Text style={styles.summaryGrandLabel}>Total</Text>
@@ -531,7 +686,7 @@ function OrderSummaryCard({
             </View>
           )}
         </View>
-      )}
+      ) : null}
 
       <Text style={styles.summaryHint}>
         Paystack · card or bank transfer. FUDS never stores your card.
@@ -645,6 +800,49 @@ const styles = StyleSheet.create({
   },
   vendorGroupSep: {
     marginTop: Spacing.two,
+  },
+  dayGroupSep: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: FudsColors.border,
+  },
+  dayGroupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  dayGroupTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: FudsColors.foreground,
+  },
+  dayGroupMeta: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: FudsColors.mutedForeground,
+    marginTop: 2,
+  },
+  dayGroupTotal: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: FudsColors.primary,
+  },
+  mealTypeLabel: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: FudsColors.primary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginTop: 6,
+    marginBottom: 2,
+  },
+  summaryItemMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: FudsColors.mutedForeground,
+    marginTop: 2,
   },
   summaryLineRow: {
     flexDirection: 'row',

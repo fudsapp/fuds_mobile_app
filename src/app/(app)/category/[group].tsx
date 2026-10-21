@@ -6,7 +6,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   Image,
   RefreshControl,
@@ -17,6 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { VendorListSkeleton } from '@/components/ui/skeleton';
 import { FALLBACK_CATEGORIES, getCategoryVisual } from '@/constants/browse';
 import { FudsColors, FudsImages, FudsShadow, Spacing } from '@/constants/theme';
 import { browseApi, isVendorOpen, type Vendor } from '@/lib/api';
@@ -105,7 +105,7 @@ export default function CategoryVendorsScreen() {
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
       {loading ? (
-        <ActivityIndicator color={FudsColors.primary} style={{ marginTop: 40 }} />
+        <VendorListSkeleton count={4} padded />
       ) : (
         <FlatList
           data={vendors}

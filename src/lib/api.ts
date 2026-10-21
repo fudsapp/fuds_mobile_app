@@ -469,6 +469,13 @@ export const cartApi = {
   getCart: () => request<CartRead>('/cart', { auth: true }),
 
   clearCart: () =>
+    request<CartRead>('/cart/clear', {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify({}),
+    }),
+
+  clearCartLegacy: () =>
     request<{ message: string }>('/cart', { method: 'DELETE', auth: true }),
 
   updateItem: (payload: CartItemUpdate) =>
@@ -492,6 +499,9 @@ export interface OrderItemRead {
   price: number;
   product_name: string | null;
   vendor_name: string | null;
+  delivery_date?: string | null;
+  delivery_time?: string | null;
+  meal_type?: string | null;
 }
 
 export interface OrderRead {
@@ -506,6 +516,7 @@ export interface OrderRead {
   created_at: string;
   completed_at: string | null;
   items: OrderItemRead[];
+  order_type?: string | null;
 }
 
 export interface CheckoutRequest {
@@ -711,7 +722,7 @@ export interface ScheduledMealUpdate {
 }
 
 export interface ScheduleCheckoutRequest {
-  delivery_date: string;
+  delivery_date?: string;
   meal_types?: MealType[];
 }
 
