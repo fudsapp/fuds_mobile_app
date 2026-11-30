@@ -27,6 +27,7 @@ import Animated, {
 
 import { AnimatedPressable } from '@/components/ui/animated-pressable';
 import { useFudsTheme } from '@/context/theme';
+import { useRouter } from 'expo-router';
 
 type IonName = ComponentProps<typeof Ionicons>['name'];
 
@@ -54,6 +55,7 @@ const ORB_H = 36;
 const ICON_SLOT_TOP = 7;
 
 export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+  const router = useRouter();
   const { colors, scheme } = useFudsTheme();
   const insets = useSafeAreaInsets();
   const bottom = Math.max(insets.bottom, 10) + FLOATING_TAB_BAR_GAP;
@@ -96,6 +98,7 @@ export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarP
   const indicatorStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: indicatorX.value }],
   }));
+  
 
   return (
     <View pointerEvents="box-none" style={[styles.dock, { bottom }]}>
@@ -138,13 +141,22 @@ export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarP
           const icons = ICONS[route.name] ?? { on: 'ellipse', off: 'ellipse-outline' };
 
           const onPress = () => {
-            const event = navigation.emit({
+            const nav = navigation ?? descriptors[route.key]?.navigation;
+
+            const event = nav?.emit?.({
               type: 'tabPress',
               target: route.key,
               canPreventDefault: true,
             });
-            if (!focused && !event.defaultPrevented) {
-              navigation.navigate(route.name, route.params);
+
+            if (focused || event?.defaultPrevented) return;
+
+            if (nav?.navigate) {
+              nav.navigate(route.name, route.params);
+            } else {
+              router.navigate(
+                (route.name === 'index' ? '/' : `/${route.name}`) as any
+              );
             }
           };
 
