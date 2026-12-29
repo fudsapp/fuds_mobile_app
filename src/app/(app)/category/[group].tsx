@@ -19,6 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { VendorListSkeleton } from '@/components/ui/skeleton';
 import { FALLBACK_CATEGORIES, getCategoryVisual } from '@/constants/browse';
 import { FudsColors, FudsImages, FudsShadow, Spacing } from '@/constants/theme';
+import { useAuth } from '@/context/auth';
 import { browseApi, isVendorOpen, type Vendor } from '@/lib/api';
 import { safeGoBack } from '@/lib/navigation';
 
@@ -49,6 +50,7 @@ export default function CategoryVendorsScreen() {
   );
   const visual = getCategoryVisual(groupKey);
 
+  const { user } = useAuth();
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -57,12 +59,16 @@ export default function CategoryVendorsScreen() {
   const load = useCallback(async () => {
     try {
       setError(null);
-      const rows = await browseApi.listVendors({ group: groupKey, limit: 60 });
+      const rows = await browseApi.listVendors({
+        group: groupKey,
+        limit: 60,
+        customer_address: user?.address ?? undefined,
+      });
       setVendors(rows);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load vendors');
     }
-  }, [groupKey]);
+  }, [groupKey, user?.address]);
 
   useEffect(() => {
     (async () => {

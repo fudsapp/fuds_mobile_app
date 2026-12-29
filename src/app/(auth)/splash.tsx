@@ -29,7 +29,6 @@ export default function SplashScreen() {
   const logoOpacity = useRef(new Animated.Value(1)).current;
   const taglineOpacity = useRef(new Animated.Value(0)).current;
   const pulseOpacity = useRef(new Animated.Value(0.3)).current;
-  const glowPulse = useRef(new Animated.Value(0.35)).current;
   const shineX = useRef(new Animated.Value(-140)).current;
   const floatY = useRef(new Animated.Value(0)).current;
 
@@ -41,24 +40,6 @@ export default function SplashScreen() {
       delay: 120,
       useNativeDriver: true,
     }).start();
-
-    // Soft ambient glow breathing
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(glowPulse, {
-          toValue: 0.7,
-          duration: 1400,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-        Animated.timing(glowPulse, {
-          toValue: 0.35,
-          duration: 1400,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-      ])
-    ).start();
 
     // Gentle float on the logo
     Animated.loop(
@@ -129,8 +110,6 @@ export default function SplashScreen() {
   return (
     <View style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
-        <Animated.View style={[styles.ambientGlow, { opacity: glowPulse }]} />
-
         <View />
 
         <Animated.View
@@ -189,15 +168,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 32,
     paddingVertical: 32,
-  },
-  ambientGlow: {
-    position: 'absolute',
-    top: '22%',
-    alignSelf: 'center',
-    width: 260,
-    height: 260,
-    borderRadius: 130,
-    backgroundColor: FudsColors.secondary,
   },
   brandBlock: {
     alignItems: 'center',

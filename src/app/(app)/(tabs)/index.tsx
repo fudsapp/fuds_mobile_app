@@ -38,6 +38,7 @@ import {
 import { useAuth } from '@/context/auth';
 import { useCart } from '@/context/cart';
 import {
+  authApi,
   browseApi,
   isVendorOpen,
   type BrowseCategory,
@@ -90,22 +91,37 @@ export default function HomeScreen() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const searchInputRef = useRef<TextInput>(null);
   const searchSeq = useRef(0);
+  const welcomeTriggeredRef = useRef(false);
+
+  useEffect(() => {
+    if (!user?.phone_verified || welcomeTriggeredRef.current) return;
+    welcomeTriggeredRef.current = true;
+    void authApi.triggerWelcomeEmail().catch(() => {
+      // Non-fatal: welcome email dispatch should never block home screen
+    });
+  }, [user?.phone_verified]);
 
   const loadData = useCallback(async () => {
     try {
       setError(null);
       const [cats, vendorList, products] = await Promise.all([
         browseApi.listCategories().catch(() => FALLBACK_CATEGORIES),
-        browseApi.listVendors({ limit: 40 }),
-        browseApi.listProducts({ limit: 12 }),
+        browseApi.listVendors({
+          limit: 40,
+          customer_address: user?.address ?? undefined,
+        }),
+        browseApi.listFeaturedProducts(12).catch(() => []),
       ]);
+      const openVendorIds = new Set(
+        vendorList.filter((v) => isVendorOpen(v)).map((v) => v.id)
+      );
       setCategories((prev) => (cats.length ? cats : prev.length ? prev : FALLBACK_CATEGORIES));
       setVendors(vendorList);
-      setFeatured(products);
+      setFeatured(products.filter((p) => openVendorIds.has(p.vendor_id)));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load home feed');
     }
-  }, []);
+  }, [user?.address]);
 
   useEffect(() => {
     (async () => {
@@ -478,6 +494,7 @@ export default function HomeScreen() {
                   <Text style={styles.vendorName}>{item.business_name}</Text>
                   <Text style={styles.vendorSub} numberOfLines={1}>
                     {formatCategory(item.category)}
+                    {item.distance_km != null ? ` · ${item.distance_km.toFixed(1)} km` : ''}
                     {item.address ? ` · ${item.address.split(',')[0]}` : ''}
                   </Text>
                 </View>

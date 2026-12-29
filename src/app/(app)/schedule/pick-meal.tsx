@@ -35,7 +35,14 @@ import {
 } from '@/constants/schedule';
 import { ProductRowListSkeleton } from '@/components/ui/skeleton';
 import { FudsColors, FudsImages, FudsRadius, FudsShadow, Spacing } from '@/constants/theme';
-import { browseApi, scheduleApi, type ProductWithVendor } from '@/lib/api';
+import { useAuth } from '@/context/auth';
+import {
+  browseApi,
+  isVendorOpen,
+  scheduleApi,
+  type Product,
+  type Vendor,
+} from '@/lib/api';
 import { scheduleEvents } from '@/lib/schedule-events';
 import { safeGoBack } from '@/lib/navigation';
 
@@ -87,6 +94,7 @@ function SquishBtn({
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
 export default function PickMealScreen() {
+  const { user } = useAuth();
   const params = useLocalSearchParams<{ meal_type?: string; date?: string; time?: string }>();
   const mealType = asMealType(params.meal_type);
   const date = String(params.date ?? '');
@@ -94,8 +102,11 @@ export default function PickMealScreen() {
   const window = getMealWindow(mealType);
 
   const [query, setQuery] = useState('');
-  const [products, setProducts] = useState<ProductWithVendor[]>([]);
+  const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [selectedVendor, setSelectedVendor] = useState<Vendor | null>(null);
+  const [vendorProducts, setVendorProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMenu, setLoadingMenu] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   /**
@@ -116,36 +127,69 @@ export default function PickMealScreen() {
   const totalItems = Object.values(quantities).reduce((s, q) => s + q, 0);
   const uniqueMeals = Object.values(quantities).filter((q) => q > 0).length;
 
-  const load = useCallback(async (search: string) => {
-    setError(null);
-    try {
-      const rows = search.trim()
-        ? await browseApi.searchMeals(search.trim(), { limit: 30, group: 'food' })
-        : await browseApi.listProducts({ group: 'food', limit: 40 });
-      setProducts(rows);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load meals');
-    }
-  }, []);
+  const loadVendors = useCallback(
+    async (search: string) => {
+      setError(null);
+      try {
+        const rows = await browseApi.listVendors({
+          group: 'food',
+          search: search.trim() || undefined,
+          customer_address: user?.address ?? undefined,
+          limit: 60,
+        });
+        setVendors(rows);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not load vendors');
+      }
+    },
+    [user?.address]
+  );
 
   useEffect(() => {
+    if (selectedVendor) return;
     let alive = true;
     const delay = query.trim() ? 280 : 0;
     const handle = setTimeout(async () => {
       if (!query.trim()) setLoading(true);
-      await load(query);
+      await loadVendors(query);
       if (alive) setLoading(false);
     }, delay);
     return () => {
       alive = false;
       clearTimeout(handle);
     };
-  }, [query, load]);
+  }, [query, selectedVendor, loadVendors]);
+
+  const openVendorMenu = useCallback(async (vendor: Vendor) => {
+    setSelectedVendor(vendor);
+    setQuery('');
+    setError(null);
+    setLoadingMenu(true);
+    try {
+      const detail = await browseApi.getVendor(vendor.id);
+      setVendorProducts(detail.products ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load vendor menu');
+      setVendorProducts([]);
+    } finally {
+      setLoadingMenu(false);
+    }
+  }, []);
+
+  const filteredProducts = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return vendorProducts;
+    return vendorProducts.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        (p.category ?? '').toLowerCase().includes(q)
+    );
+  }, [vendorProducts, query]);
 
   // ── Quantity helpers ────────────────────────────────────────────────────────
 
   const syncToServer = useCallback(
-    (product: ProductWithVendor, targetQty: number) => {
+    (product: Product, targetQty: number) => {
       // Cancel any pending debounced call for this product
       if (pendingRef.current[product.id]) {
         clearTimeout(pendingRef.current[product.id]);
@@ -200,7 +244,7 @@ export default function PickMealScreen() {
   );
 
   const handleAdd = useCallback(
-    (product: ProductWithVendor) => {
+    (product: Product) => {
       setQuantities((prev) => {
         const next = { ...prev, [product.id]: (prev[product.id] ?? 0) + 1 };
         syncToServer(product, next[product.id]);
@@ -211,7 +255,7 @@ export default function PickMealScreen() {
   );
 
   const handleRemove = useCallback(
-    (product: ProductWithVendor) => {
+    (product: Product) => {
       setQuantities((prev) => {
         const cur = prev[product.id] ?? 0;
         const nextQty = Math.max(0, cur - 1);
@@ -230,20 +274,32 @@ export default function PickMealScreen() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
+  const handleBack = () => {
+    if (selectedVendor) {
+      setSelectedVendor(null);
+      setVendorProducts([]);
+      setQuery('');
+      setError(null);
+      return;
+    }
+    safeGoBack('/(app)/(tabs)/schedule');
+  };
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       {/* Nav */}
       <View style={styles.nav}>
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => safeGoBack('/(app)/(tabs)/schedule')}
-        >
+        <TouchableOpacity style={styles.backBtn} onPress={handleBack}>
           <Ionicons name="arrow-back" size={20} color={FudsColors.foreground} />
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={styles.title}>Add {window.label.toLowerCase()}</Text>
-          <Text style={styles.sub}>
-            {window.label} · {formatSlotLabel(time)} · {date}
+          <Text style={styles.title} numberOfLines={1}>
+            {selectedVendor ? selectedVendor.business_name : `Add ${window.label.toLowerCase()}`}
+          </Text>
+          <Text style={styles.sub} numberOfLines={1}>
+            {selectedVendor
+              ? `Choose ${window.label.toLowerCase()} · ${formatSlotLabel(time)}`
+              : `Choose a vendor · ${formatSlotLabel(time)} · ${date}`}
           </Text>
         </View>
         {totalItems > 0 && (
@@ -261,7 +317,11 @@ export default function PickMealScreen() {
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder="Search jollof, suya, amala…"
+          placeholder={
+            selectedVendor
+              ? `Search dishes from ${selectedVendor.business_name}…`
+              : 'Search vendors or kitchens…'
+          }
           placeholderTextColor={FudsColors.mutedForeground}
           style={styles.searchInput}
           autoCorrect={false}
@@ -281,11 +341,75 @@ export default function PickMealScreen() {
       ) : null}
 
       {/* List */}
-      {loading ? (
+      {!selectedVendor ? (
+        loading ? (
+          <ProductRowListSkeleton count={6} />
+        ) : (
+          <FlatList
+            data={vendors}
+            keyExtractor={(item) => String(item.id)}
+            contentContainerStyle={[
+              styles.list,
+              totalItems > 0 && { paddingBottom: 120 },
+            ]}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={
+              <Text style={styles.empty}>No nearby vendors match that search.</Text>
+            }
+            renderItem={({ item }) => {
+              const open = isVendorOpen(item);
+              return (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  style={styles.row}
+                  onPress={() => void openVendorMenu(item)}
+                >
+                  {item.business_logo ? (
+                    <Image source={{ uri: item.business_logo }} style={styles.thumb} />
+                  ) : (
+                    <View style={[styles.thumb, styles.vendorLogoFallback]}>
+                      <Text style={styles.vendorLogoInitial}>
+                        {item.business_name.charAt(0).toUpperCase()}
+                      </Text>
+                    </View>
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.name} numberOfLines={1}>
+                      {item.business_name}
+                    </Text>
+                    <Text style={styles.vendor} numberOfLines={1}>
+                      {item.distance_km != null ? `${item.distance_km.toFixed(1)} km` : 'Nearby'}
+                      {item.address ? ` · ${item.address.split(',')[0]}` : ''}
+                    </Text>
+                    <View style={styles.vendorStatusRow}>
+                      <View
+                        style={[
+                          styles.statusPill,
+                          { backgroundColor: open ? FudsColors.openBg : FudsColors.muted },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.statusPillText,
+                            { color: open ? FudsColors.openText : FudsColors.mutedForeground },
+                          ]}
+                        >
+                          {open ? 'Open' : 'Closed'}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={FudsColors.mutedForeground} />
+                </TouchableOpacity>
+              );
+            }}
+          />
+        )
+      ) : loadingMenu ? (
         <ProductRowListSkeleton count={6} />
       ) : (
         <FlatList
-          data={products}
+          data={filteredProducts}
           keyExtractor={(item) => String(item.id)}
           contentContainerStyle={[
             styles.list,
@@ -294,7 +418,7 @@ export default function PickMealScreen() {
           ]}
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={
-            <Text style={styles.empty}>No meals match that search.</Text>
+            <Text style={styles.empty}>No meals available from this vendor.</Text>
           }
           renderItem={({ item }) => {
             const qty = quantities[item.id] ?? 0;
@@ -309,7 +433,7 @@ export default function PickMealScreen() {
                     {item.name}
                   </Text>
                   <Text style={styles.vendor} numberOfLines={1}>
-                    {item.vendor_name ?? 'Restaurant'}
+                    {selectedVendor.business_name}
                   </Text>
                   <Text style={styles.price}>{formatNaira(item.price)}</Text>
                 </View>
@@ -460,6 +584,30 @@ const styles = StyleSheet.create({
     ...FudsShadow.sm,
   },
   thumb: { width: 64, height: 64, borderRadius: 12, backgroundColor: FudsColors.muted },
+  vendorLogoFallback: {
+    backgroundColor: FudsColors.openBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  vendorLogoInitial: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: FudsColors.primary,
+  },
+  vendorStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  statusPill: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  statusPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
   name: { fontSize: 15, fontWeight: '800', color: FudsColors.foreground },
   vendor: { fontSize: 12, color: FudsColors.mutedForeground, marginTop: 2, fontWeight: '600' },
   price: { fontSize: 13, fontWeight: '800', color: FudsColors.primary, marginTop: 4 },

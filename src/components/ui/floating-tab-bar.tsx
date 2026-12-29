@@ -112,22 +112,12 @@ export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarP
           },
         ]}
       >
-        {/* ── Glass decoration layers ───────────────────────────────────── */}
-        <View pointerEvents="none" style={styles.gloss} />
-        <View pointerEvents="none" style={styles.glossSheen} />
-        <View pointerEvents="none" style={styles.glossLine} />
-        <View pointerEvents="none" style={styles.bottomShade} />
-        <View pointerEvents="none" style={styles.innerRim} />
-
         {/* ── Sliding active indicator (icon slot only — labels sit below) */}
         <Animated.View
           pointerEvents="none"
           style={[styles.indicator, indicatorStyle]}
         >
-          <View style={styles.indicatorOrb}>
-            <View style={styles.indicatorGloss} />
-            <View style={styles.indicatorRing} />
-          </View>
+          <View style={styles.indicatorOrb} />
         </Animated.View>
 
         {/* ── Tab items ─────────────────────────────────────────────────── */}
@@ -238,54 +228,6 @@ const styles = StyleSheet.create({
     }),
   },
 
-  // ── Glass decoration layers ───────────────────────────────────────────────
-  gloss: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '52%',
-    backgroundColor: 'rgba(180, 240, 215, 0.30)',
-    borderTopLeftRadius: 34,
-    borderTopRightRadius: 34,
-  },
-  glossSheen: {
-    position: 'absolute',
-    top: -18,
-    left: '8%',
-    width: '52%',
-    height: 42,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255, 255, 255, 0.34)',
-    transform: [{ rotate: '-10deg' }],
-  },
-  glossLine: {
-    position: 'absolute',
-    top: 1.5,
-    left: 22,
-    right: 22,
-    height: 1.5,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.80)',
-  },
-  bottomShade: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: '28%',
-    backgroundColor: 'rgba(5, 60, 45, 0.20)',
-  },
-  innerRim: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    bottom: 6,
-    height: 1,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
-  },
-
   // ── Sliding indicator ─────────────────────────────────────────────────────
   // Sized to the icon slot and pinned to ICON_SLOT_TOP so it never covers labels.
   // Horizontal position is driven entirely by translateX from measured tab layouts.
@@ -304,28 +246,6 @@ const styles = StyleSheet.create({
     height: ORB_H,
     borderRadius: ORB_H / 2,
     backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
-    alignItems: 'center',
-  },
-  indicatorGloss: {
-    position: 'absolute',
-    top: 0,
-    left: 2,
-    right: 2,
-    height: '48%',
-    borderTopLeftRadius: ORB_H / 2,
-    borderTopRightRadius: ORB_H / 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.55)',
-  },
-  indicatorRing: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    borderRadius: ORB_H / 2,
-    borderWidth: 1.5,
-    borderColor: 'rgba(29, 158, 117, 0.25)',
   },
 
   // ── Tab items ─────────────────────────────────────────────────────────────

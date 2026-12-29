@@ -145,6 +145,12 @@ export const authApi = {
       body: JSON.stringify(payload),
     }),
 
+  triggerWelcomeEmail: () =>
+    request<{ sent: boolean }>('/auth/welcome-email', {
+      method: 'POST',
+      auth: true,
+    }),
+
   login: (payload: LoginPayload) =>
     request<LoginResponse>('/auth/login', {
       method: 'POST',
@@ -219,6 +225,7 @@ export interface Vendor {
   opening_time: string | null; // "HH:MM:SS"
   closing_time: string | null; // "HH:MM:SS"
   status: VendorStatus;
+  distance_km?: number | null;
 }
 
 export interface Product {
@@ -292,6 +299,10 @@ export const browseApi = {
     category?: string;
     group?: string;
     search?: string;
+    customer_lat?: number;
+    customer_lng?: number;
+    customer_address?: string;
+    max_distance_km?: number;
     page?: number;
     limit?: number;
   }) => request<Vendor[]>(`/browse/vendors${toQuery(params)}`),
@@ -328,6 +339,9 @@ export const browseApi = {
 
   getProduct: (productId: number) =>
     request<ProductWithVendor>(`/browse/products/${productId}`),
+
+  listFeaturedProducts: (limit = 12) =>
+    request<ProductWithVendor[]>(`/browse/products/featured${toQuery({ limit })}`),
 };
 
 // ─── Marketplace endpoints ────────────────────────────────────────────────────
@@ -513,16 +527,30 @@ export interface OrderRead {
   delivery_time: string | null;
   payment_status: string;
   total_price: number;
+  subtotal?: number | null;
+  service_charge?: number;
+  delivery_fee?: number;
+  delivery_distance_km?: number | null;
+  discount_amount?: number;
+  promo_code?: string | null;
   created_at: string;
   completed_at: string | null;
   items: OrderItemRead[];
   order_type?: string | null;
+  rider_id?: number | null;
+  rider_name?: string | null;
+  rider_phone?: string | null;
+  rider_lat?: number | null;
+  rider_lng?: number | null;
 }
 
 export interface CheckoutRequest {
   delivery_time?: string; // ISO datetime, optional
   vendor_id?: number;
   is_marketplace?: boolean;
+  delivery_lat?: number;
+  delivery_lng?: number;
+  delivery_address?: string;
 }
 
 // ─── Order endpoints ──────────────────────────────────────────────────────────
@@ -539,6 +567,13 @@ export const ordersApi = {
     request<OrderRead[]>(`/orders${toQuery({ payment_status: paymentStatus })}`, { auth: true }),
 
   getOrder: (orderId: number) => request<OrderRead>(`/orders/${orderId}`, { auth: true }),
+
+  applyPromo: (orderId: number, promoCode: string) =>
+    request<OrderRead>(`/orders/${orderId}/apply-promo`, {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify({ promo_code: promoCode }),
+    }),
 };
 
 // ─── Payment types (Paystack card + bank transfer via Initialize Transaction) ─

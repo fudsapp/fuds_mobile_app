@@ -7,39 +7,39 @@ import { router } from 'expo-router';
 import { useFocusEffect } from "expo-router/react-navigation";
 import { useCallback, useMemo, useState } from 'react';
 import {
-    Image,
-    Platform,
-    RefreshControl,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  Image,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FudsButton } from '@/components/ui/fuds-button';
 import { ScheduleScreenSkeleton } from '@/components/ui/skeleton';
 import {
-    MEAL_WINDOWS,
-    formatNaira,
-    formatSlotLabel,
-    getMealWindow,
-    type MealType,
+  MEAL_WINDOWS,
+  formatNaira,
+  formatSlotLabel,
+  getMealWindow,
+  type MealType,
 } from '@/constants/schedule';
 import {
-    BottomTabInset,
-    FudsColors,
-    FudsImages,
-    FudsRadius,
-    FudsShadow,
-    Spacing,
+  BottomTabInset,
+  FudsColors,
+  FudsImages,
+  FudsRadius,
+  FudsShadow,
+  Spacing,
 } from '@/constants/theme';
 import {
-    scheduleApi,
-    type ScheduleDayRead,
-    type ScheduleWeekRead,
-    type ScheduledMealRead,
+  scheduleApi,
+  type ScheduleDayRead,
+  type ScheduleWeekRead,
+  type ScheduledMealRead,
 } from '@/lib/api';
 import { scheduleEvents } from '@/lib/schedule-events';
 
@@ -251,9 +251,6 @@ export default function ScheduleScreen() {
             <Text style={styles.heroBadgeText}>111</Text>
           </View>
           <Text style={styles.heroTitle}>Plan am.{'\n'}We go deliver.</Text>
-          <Text style={styles.heroSub}>
-            Lock breakfast, lunch or dinner before the Lagos rush — as many plates as you like.
-          </Text>
           <View style={styles.heroPills}>
             <View style={styles.heroPill}>
               <Ionicons name="sunny" size={14} color="#E85D04" />

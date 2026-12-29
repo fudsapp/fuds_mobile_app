@@ -5,7 +5,7 @@
  * value so the user can fix estate gates / building numbers before save.
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -17,6 +17,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 
 import { FudsInput } from '@/components/ui/fuds-input';
+import { WaymorphicMapModal } from '@/components/ui/waymorphic-map-modal';
 import { FudsColors, FudsRadius, Spacing } from '@/constants/theme';
 import { useLocation } from '@/hooks/use-location';
 
@@ -40,7 +41,8 @@ export function AddressField({
   showLocateButton = true,
   inputProps,
 }: AddressFieldProps) {
-  const { isLocating, error: locationError, getCurrentAddress, clearError } = useLocation();
+  const { isLocating, error: locationError, lastResolved, getCurrentAddress, clearError } = useLocation();
+  const [mapOpen, setMapOpen] = useState(false);
 
   const handleUseLocation = async () => {
     clearError();
@@ -64,21 +66,32 @@ export function AddressField({
       />
 
       {showLocateButton && (
-        <TouchableOpacity
-          style={styles.locateBtn}
-          onPress={handleUseLocation}
-          disabled={isLocating}
-          activeOpacity={0.8}
-        >
-          {isLocating ? (
-            <ActivityIndicator size="small" color={FudsColors.primary} />
-          ) : (
-            <Ionicons name="navigate" size={16} color={FudsColors.primary} />
-          )}
-          <Text style={styles.locateLabel}>
-            {isLocating ? 'Finding location…' : 'Use my location'}
-          </Text>
-        </TouchableOpacity>
+        <View style={styles.actionsRow}>
+          <TouchableOpacity
+            style={styles.locateBtn}
+            onPress={handleUseLocation}
+            disabled={isLocating}
+            activeOpacity={0.8}
+          >
+            {isLocating ? (
+              <ActivityIndicator size="small" color={FudsColors.primary} />
+            ) : (
+              <Ionicons name="navigate" size={16} color={FudsColors.primary} />
+            )}
+            <Text style={styles.locateLabel}>
+              {isLocating ? 'Finding location…' : 'Use my location'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.mapBtn}
+            onPress={() => setMapOpen(true)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="map-outline" size={16} color={FudsColors.foreground} />
+            <Text style={styles.mapLabel}>Use map</Text>
+          </TouchableOpacity>
+        </View>
       )}
 
       <Text style={styles.hint}>
@@ -86,6 +99,13 @@ export function AddressField({
       </Text>
 
       {locationError ? <Text style={styles.locationError}>{locationError}</Text> : null}
+
+      <WaymorphicMapModal
+        visible={mapOpen}
+        initialCoords={lastResolved?.coords ?? null}
+        onClose={() => setMapOpen(false)}
+        onSelectLocation={({ address }) => onChangeText(address)}
+      />
     </View>
   );
 }
@@ -93,8 +113,13 @@ export function AddressField({
 const styles = StyleSheet.create({
   wrap: { gap: Spacing.two },
   pin: { fontSize: 16 },
+  actionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+  },
   locateBtn: {
-    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -107,6 +132,22 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     color: FudsColors.primary,
+  },
+  mapBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: FudsRadius.md,
+    backgroundColor: FudsColors.secondary,
+    borderWidth: 1,
+    borderColor: FudsColors.accent,
+  },
+  mapLabel: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: FudsColors.foreground,
   },
   hint: {
     fontSize: 11,

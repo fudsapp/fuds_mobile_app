@@ -47,12 +47,29 @@ export default function VerifyOtpScreen() {
   }, [countdown]);
 
   function handleDigitChange(text: string, index: number) {
-    const char = text.replace(/[^0-9]/g, '').slice(-1);
+    const cleaned = text.replace(/[^0-9]/g, '');
+
+    if (cleaned.length > 1) {
+      const updated = [...digits];
+      const startIndex = cleaned.length >= OTP_LENGTH ? 0 : index;
+      const chars = cleaned.slice(0, OTP_LENGTH - startIndex).split('');
+      chars.forEach((c, offset) => {
+        updated[startIndex + offset] = c;
+      });
+      setDigits(updated);
+      const nextFocus = Math.min(startIndex + chars.length, OTP_LENGTH - 1);
+      if (startIndex + chars.length >= OTP_LENGTH) {
+        Keyboard.dismiss();
+      } else {
+        inputRefs.current[nextFocus]?.focus();
+      }
+      return;
+    }
+
     const updated = [...digits];
-    updated[index] = char;
+    updated[index] = cleaned;
     setDigits(updated);
-    // Auto-advance or dismiss keyboard
-    if (char) {
+    if (cleaned) {
       if (index < OTP_LENGTH - 1) {
         inputRefs.current[index + 1]?.focus();
       } else {
@@ -148,7 +165,9 @@ export default function VerifyOtpScreen() {
                 onChangeText={(t) => handleDigitChange(t, i)}
                 onKeyPress={({ nativeEvent: { key } }) => handleKeyPress(key, i)}
                 keyboardType="number-pad"
-                maxLength={1}
+                textContentType="oneTimeCode"
+                autoComplete="one-time-code"
+                maxLength={OTP_LENGTH}
                 textAlign="center"
                 selectTextOnFocus
                 autoFocus={i === 0}
@@ -242,16 +261,19 @@ const styles = StyleSheet.create({
   otpRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    width: '100%',
     gap: 8,
   },
   otpBox: {
     flex: 1,
-    aspectRatio: 1,
-    maxWidth: 60,
+    minWidth: 0,
+    height: 54,
+    maxWidth: 52,
+    paddingHorizontal: 0,
     borderWidth: 1.5,
     borderColor: FudsColors.border,
     borderRadius: FudsRadius.lg,
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: '700',
     color: FudsColors.foreground,
     backgroundColor: FudsColors.background,

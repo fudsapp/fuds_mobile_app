@@ -217,12 +217,14 @@ function formatDeliveryDate(isoString: string | null | undefined): string | null
 function OrderCard({
   order,
   isOngoing,
+  onPress,
   onPay,
   onEditMarketList,
   marketListSubscription,
 }: {
   order: OrderRead;
   isOngoing: boolean;
+  onPress?: () => void;
   onPay: () => void;
   onEditMarketList?: () => void;
   marketListSubscription?: GrocerySubscriptionRead | null;
@@ -246,7 +248,12 @@ function OrderCard({
   const deliveryDateFormatted = formatDeliveryDate(order.delivery_time);
 
   return (
-    <View style={styles.orderCard}>
+    <TouchableOpacity
+      style={styles.orderCard}
+      activeOpacity={isOngoing && onPress ? 0.85 : 1}
+      disabled={!isOngoing || !onPress}
+      onPress={onPress}
+    >
       <View
         style={[
           styles.orderCardAccent,
@@ -361,7 +368,15 @@ function OrderCard({
           </TouchableOpacity>
         </View>
       )}
-    </View>
+      {isOngoing && isPaid && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: FudsColors.background }}>
+          <Text style={{ fontSize: 12, fontWeight: '700', color: FudsColors.primary }}>
+            Track live route &amp; prep status
+          </Text>
+          <Ionicons name="chevron-forward" size={16} color={FudsColors.primary} />
+        </View>
+      )}
+    </TouchableOpacity>
   );
 }
 
@@ -1333,6 +1348,7 @@ export default function OrdersScreen() {
                 order={item}
                 isOngoing={true}
                 marketListSubscription={sub}
+                onPress={() => router.push(`/(app)/order/${item.id}` as any)}
                 onPay={() => openPayment(item.id, Number(item.total_price))}
                 onEditMarketList={() => router.push('/(app)/market-list' as any)}
               />
@@ -2034,31 +2050,32 @@ const styles = StyleSheet.create({
     color: FudsColors.primary,
   },
   schedule111Footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'column',
+    alignItems: 'stretch',
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.three,
     borderTopWidth: 1,
     borderTopColor: FudsColors.border,
-    gap: 12,
+    gap: 10,
   },
   schedule111TotalCol: {
-    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
   },
   schedule111TotalLabel: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: 12,
+    fontWeight: '700',
     color: FudsColors.mutedForeground,
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
   schedule111TotalAmount: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '900',
     color: FudsColors.foreground,
-    marginTop: 1,
   },
   schedule111Actions: {
     flexDirection: 'row',
@@ -2066,8 +2083,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   schedule111EditBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -2082,8 +2101,10 @@ const styles = StyleSheet.create({
     color: FudsColors.primary,
   },
   schedule111PayBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     paddingHorizontal: 14,
     paddingVertical: 10,

@@ -38,6 +38,7 @@ export default function RegisterScreen() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitError, setSubmitError] = useState('');
 
   const phoneRef = useRef<TextInput>(null);
   const emailRef = useRef<TextInput>(null);
@@ -61,6 +62,7 @@ export default function RegisterScreen() {
   async function handleRegister() {
     if (!validate()) return;
     setLoading(true);
+    setSubmitError('');
     try {
       await register({
         fullname: fullname.trim(),
@@ -71,7 +73,21 @@ export default function RegisterScreen() {
       });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Registration failed. Please try again.';
-      Alert.alert('Registration Error', msg);
+      const lower = msg.toLowerCase();
+      if (lower.includes('phone') && (lower.includes('already') || lower.includes('registered') || lower.includes('exists'))) {
+        const friendly = 'This phone number is already registered. Try signing in instead.';
+        setErrors((prev) => ({ ...prev, phone: friendly }));
+        setSubmitError(friendly);
+        Alert.alert('Phone Already Registered', friendly);
+      } else if (lower.includes('email') && (lower.includes('already') || lower.includes('registered') || lower.includes('exists'))) {
+        const friendly = 'This email address is already registered. Try signing in instead.';
+        setErrors((prev) => ({ ...prev, email: friendly }));
+        setSubmitError(friendly);
+        Alert.alert('Email Already Registered', friendly);
+      } else {
+        setSubmitError(msg);
+        Alert.alert('Registration Error', msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -138,7 +154,11 @@ export default function RegisterScreen() {
                   keyboardType="phone-pad"
                   returnKeyType="next"
                   value={phone}
-                  onChangeText={setPhone}
+                  onChangeText={(value) => {
+                    setPhone(value);
+                    if (errors.phone) setErrors((prev) => ({ ...prev, phone: '' }));
+                    if (submitError) setSubmitError('');
+                  }}
                   onSubmitEditing={() => emailRef.current?.focus()}
                 />
               </View>
@@ -153,7 +173,11 @@ export default function RegisterScreen() {
               autoCapitalize="none"
               returnKeyType="next"
               value={email}
-              onChangeText={setEmail}
+              onChangeText={(value) => {
+                setEmail(value);
+                if (errors.email) setErrors((prev) => ({ ...prev, email: '' }));
+                if (submitError) setSubmitError('');
+              }}
               onSubmitEditing={() => passwordRef.current?.focus()}
               error={errors.email}
               leftContent={<Text style={styles.fieldIcon}>✉️</Text>}
@@ -206,6 +230,11 @@ export default function RegisterScreen() {
 
           {/* CTA */}
           <View style={styles.cta}>
+            {!!submitError && (
+              <View style={styles.submitErrorBox}>
+                <Text style={styles.submitErrorText}>{submitError}</Text>
+              </View>
+            )}
             <FudsButton
               label="Create Account →"
               loading={loading}
@@ -332,6 +361,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: FudsColors.destructive,
     fontWeight: '500',
+  },
+  submitErrorBox: {
+    padding: 12,
+    borderRadius: FudsRadius.md,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  submitErrorText: {
+    fontSize: 13,
+    color: FudsColors.destructive,
+    fontWeight: '600',
+    lineHeight: 18,
   },
   fieldIcon: { fontSize: 16 },
   togglePassword: {

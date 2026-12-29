@@ -17,6 +17,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -124,6 +125,9 @@ export default function PaymentScreen() {
   const [transferPayment, setTransferPayment] =
     useState<InitializeTransferResponse | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [promoInput, setPromoInput] = useState('');
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoFeedback, setPromoFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const preferredApplied = useRef(false);
   const orderRef = useRef<OrderRead | null>(null);
   orderRef.current = order;
@@ -342,6 +346,48 @@ export default function PaymentScreen() {
 
         {(phase === 'choose' || phase === 'error') && (
           <View style={styles.methodBlock}>
+            <View style={styles.promoBox}>
+              <Text style={styles.promoTitle}>Promo code</Text>
+              <View style={styles.promoRow}>
+                <TextInput
+                  style={styles.promoInput}
+                  placeholder="Enter promo code"
+                  placeholderTextColor={FudsColors.mutedForeground}
+                  autoCapitalize="characters"
+                  value={promoInput}
+                  onChangeText={setPromoInput}
+                  editable={!promoBusy}
+                />
+                <TouchableOpacity
+                  style={[styles.promoBtn, (!promoInput.trim() || promoBusy) && { opacity: 0.55 }]}
+                  disabled={!promoInput.trim() || promoBusy}
+                  onPress={async () => {
+                    setPromoBusy(true);
+                    setPromoFeedback(null);
+                    try {
+                      const updated = await ordersApi.applyPromo(orderId, promoInput.trim());
+                      setOrder(updated);
+                      setPromoFeedback({ ok: true, text: `Promo ${updated.promo_code} applied.` });
+                    } catch (err) {
+                      setPromoFeedback({
+                        ok: false,
+                        text: err instanceof Error ? err.message : 'Could not apply promo code.',
+                      });
+                    } finally {
+                      setPromoBusy(false);
+                    }
+                  }}
+                >
+                  <Text style={styles.promoBtnText}>{promoBusy ? 'Applying…' : 'Apply'}</Text>
+                </TouchableOpacity>
+              </View>
+              {promoFeedback ? (
+                <Text style={[styles.promoFeedback, { color: promoFeedback.ok ? FudsColors.openText : FudsColors.destructive }]}>
+                  {promoFeedback.text}
+                </Text>
+              ) : null}
+            </View>
+
             <Text style={styles.sectionTitle}>How do you want to pay?</Text>
             <TouchableOpacity
               style={styles.methodCard}
@@ -527,15 +573,32 @@ function OrderSummaryCard({
   }, [order, isSchedule111]);
 
   const subtotal = useMemo(() => {
+    if (order?.subtotal != null) return Number(order.subtotal);
     if (!order?.items?.length) return null;
     return order.items.reduce((sum, i) => sum + Number(i.price) * i.quantity, 0);
   }, [order]);
 
+  const serviceCharge = useMemo(() => {
+    if (order?.service_charge != null) return Number(order.service_charge);
+    return 0;
+  }, [order]);
+
+  const discountAmount = useMemo(() => {
+    if (order?.discount_amount != null) return Number(order.discount_amount);
+    return 0;
+  }, [order]);
+
   const deliveryFee = useMemo(() => {
+    if (order?.delivery_fee != null) return Number(order.delivery_fee);
     if (order == null || subtotal == null) return null;
-    const diff = Number(order.total_price) - subtotal;
-    return diff > 0 ? diff : null;
-  }, [order, subtotal]);
+    const diff = Number(order.total_price) - subtotal - serviceCharge + discountAmount;
+    return diff > 0.01 ? diff : null;
+  }, [order, subtotal, serviceCharge, discountAmount]);
+
+  const deliveryLabel =
+    order?.delivery_distance_km != null && order.delivery_distance_km > 0
+      ? `Delivery (${Number(order.delivery_distance_km).toFixed(1)} km)`
+      : 'Delivery';
 
   const toggleDay = (date: string, index: number) => {
     setOpenDays((prev) => ({
@@ -627,9 +690,25 @@ function OrderSummaryCard({
               <Text style={styles.summaryTotValue}>₦{subtotal.toLocaleString()}</Text>
             </View>
           )}
-          {deliveryFee != null && (
+          {serviceCharge > 0 && (
             <View style={styles.summaryLineRow}>
-              <Text style={styles.summaryTotLabel}>Delivery</Text>
+              <Text style={styles.summaryTotLabel}>Service charge</Text>
+              <Text style={styles.summaryTotValue}>₦{serviceCharge.toLocaleString()}</Text>
+            </View>
+          )}
+          {discountAmount > 0 && (
+            <View style={styles.summaryLineRow}>
+              <Text style={[styles.summaryTotLabel, { color: FudsColors.openText }]}>
+                Discount{order?.promo_code ? ` (${order.promo_code})` : ''}
+              </Text>
+              <Text style={[styles.summaryTotValue, { color: FudsColors.openText }]}>
+                -₦{discountAmount.toLocaleString()}
+              </Text>
+            </View>
+          )}
+          {deliveryFee != null && deliveryFee > 0 && (
+            <View style={styles.summaryLineRow}>
+              <Text style={styles.summaryTotLabel}>{deliveryLabel}</Text>
               <Text style={styles.summaryTotValue}>₦{deliveryFee.toLocaleString()}</Text>
             </View>
           )}
@@ -671,9 +750,25 @@ function OrderSummaryCard({
               <Text style={styles.summaryTotValue}>₦{subtotal.toLocaleString()}</Text>
             </View>
           )}
-          {deliveryFee != null && (
+          {serviceCharge > 0 && (
             <View style={styles.summaryLineRow}>
-              <Text style={styles.summaryTotLabel}>Delivery</Text>
+              <Text style={styles.summaryTotLabel}>Service charge</Text>
+              <Text style={styles.summaryTotValue}>₦{serviceCharge.toLocaleString()}</Text>
+            </View>
+          )}
+          {discountAmount > 0 && (
+            <View style={styles.summaryLineRow}>
+              <Text style={[styles.summaryTotLabel, { color: FudsColors.openText }]}>
+                Discount{order?.promo_code ? ` (${order.promo_code})` : ''}
+              </Text>
+              <Text style={[styles.summaryTotValue, { color: FudsColors.openText }]}>
+                -₦{discountAmount.toLocaleString()}
+              </Text>
+            </View>
+          )}
+          {deliveryFee != null && deliveryFee > 0 && (
+            <View style={styles.summaryLineRow}>
+              <Text style={styles.summaryTotLabel}>{deliveryLabel}</Text>
               <Text style={styles.summaryTotValue}>₦{deliveryFee.toLocaleString()}</Text>
             </View>
           )}
@@ -1010,5 +1105,54 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: Spacing.two,
     lineHeight: 20,
+  },
+  promoBox: {
+    padding: 14,
+    borderRadius: FudsRadius.lg,
+    backgroundColor: FudsColors.card,
+    borderWidth: 1,
+    borderColor: FudsColors.border,
+    gap: 8,
+  },
+  promoTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: FudsColors.foreground,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  promoRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  promoInput: {
+    flex: 1,
+    height: 42,
+    paddingHorizontal: 12,
+    borderRadius: FudsRadius.md,
+    borderWidth: 1,
+    borderColor: FudsColors.border,
+    backgroundColor: FudsColors.background,
+    color: FudsColors.foreground,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  promoBtn: {
+    height: 42,
+    paddingHorizontal: 16,
+    borderRadius: FudsRadius.md,
+    backgroundColor: FudsColors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  promoBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: FudsColors.primaryForeground,
+  },
+  promoFeedback: {
+    fontSize: 12,
+    fontWeight: '600',
   },
 });

@@ -42,6 +42,7 @@ export default function AppLayout() {
         <Stack.Screen name="password-security" options={{ headerShown: false }} />
         <Stack.Screen name="payment-settings" options={{ headerShown: false }} />
         <Stack.Screen name="payment/[orderId]" options={{ headerShown: false }} />
+        <Stack.Screen name="order/[orderId]" options={{ headerShown: false }} />
         <Stack.Screen name="market-list" options={{ headerShown: false }} />
         <Stack.Screen name="privacy-permissions" options={{ headerShown: false }} />
       </Stack>
